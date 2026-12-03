@@ -12,7 +12,7 @@ answer proves Claude actually received it. Each call appends the correct answer 
 ## Claude Code
 
 ```bash
-claude plugin marketplace add yahya-tamur/photo-drop-image-test
+claude plugin marketplace add yahya-tamur/photo-drop
 claude plugin install image-test@photo-drop-test
 ```
 
@@ -31,7 +31,7 @@ claude plugin marketplace remove photo-drop-test
 ## Cowork
 
 In Cowork's plugin settings, add a marketplace from a repository:
-`yahya-tamur/photo-drop-image-test`. Install `image-test`, ask the same question in a Cowork
+`yahya-tamur/photo-drop`. Install `image-test`, ask the same question in a Cowork
 task, and check the log.
 
 ## What a pass/fail means
