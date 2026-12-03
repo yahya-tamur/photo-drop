@@ -15,7 +15,7 @@ there. There is no server to run.
 
 ## Setup
 
-### The inbox repository and access tokens
+### Before you start
 
 You'll need:
 
@@ -24,14 +24,11 @@ You'll need:
 - On each computer: Claude Code or the Claude desktop app (for Cowork), and Python 3. On
   Windows, install Python from the Microsoft Store: that version provides the `python3`
   command the plugin runs.
-- On your first computer: the [GitHub CLI](https://cli.github.com/) (`gh`, logged in with
-  `gh auth login`) and `git`. On Windows, run the commands below in Git Bash.
+- For step 1: the [GitHub CLI](https://cli.github.com/) (`gh`, logged in with
+  `gh auth login`) and `git`. On Windows, run its commands in Git Bash.
 
-A setup script creates the inbox for you: a private repository named
-`<your-username>/photo-drop-inbox`, which deletes old photos automatically every day.
-
-Each phone and computer gets its own access token, so you can revoke one without touching
-the others. To make one:
+Each phone and computer gets its own **access token**, so you can revoke one without
+touching the others. To make one:
 
 1. Open [GitHub → Settings → Developer settings → Fine-grained tokens → Generate new token](https://github.com/settings/personal-access-tokens/new).
 2. **Token name:** what it's for, such as "photo-drop phone" or "photo-drop work laptop".
@@ -40,15 +37,14 @@ the others. To make one:
    **Read-only** for a computer.
 5. Click **Generate token** and copy it. GitHub shows it only once.
 
-Paste a token only into the file or app field it's for. Never paste one into a Claude
-conversation.
+Paste a token only into the file or app field it's for, never into a Claude conversation.
 
-If you only want **Share** to the Claude app, just install the app (see
-[Set up your phone](#set-up-your-phone), step 1). Share needs nothing else.
+Only want **Share** to the Claude app? Just install the app (step 2.1).
 
-### Set up your first computer
+### 1. Set up a computer
 
-1. **Create the inbox:**
+1. **Create the inbox.** This creates a new **private repository in your GitHub account**,
+   `photo-drop-inbox`, with a GitHub Actions workflow that deletes old photos once a day:
 
    ```bash
    git clone https://github.com/yahya-tamur/photo-drop
@@ -56,11 +52,11 @@ If you only want **Share** to the Claude app, just install the app (see
    inbox/setup.sh
    ```
 
-   This also creates the folder `~/.config/photo-drop/` with the inbox's details (on
-   Windows, `C:\Users\<you>\.config\photo-drop\`).
+   It also creates the folder `~/.config/photo-drop/` (on Windows,
+   `C:\Users\<you>\.config\photo-drop\`) with the inbox's details in `config.json`.
 
-2. **Make a read-only access token** and save it, alone, in a file named `token` in
-   `~/.config/photo-drop/`. Make it readable only by you:
+2. **Make a read-only access token** and paste it into a new file named `token` in that
+   folder. On Linux and macOS, make it readable only by you:
 
    ```bash
    chmod 600 ~/.config/photo-drop/token
@@ -78,14 +74,14 @@ If you only want **Share** to the Claude app, just install the app (see
 
 4. **Restart Claude** (the desktop app and any open Claude Code sessions).
 
-### Set up your phone
+### 2. Set up your phone
 
 1. **Install the app:** on your phone, download `photo-drop.apk` from the
    [latest release](https://github.com/yahya-tamur/photo-drop/releases/latest) and open it.
    Android asks you to allow installing apps from your browser or file manager; allow it
    for this install.
 2. **Make a read-and-write access token** for the phone.
-3. **Scan it in with a QR code**, on your first computer:
+3. **Scan it in with a QR code**, on your computer:
    1. Install a QR code drawer, once: `pip install segno` (on Windows:
       `py -m pip install segno`). On Linux or macOS, `qrencode` works too.
    2. Save the phone token in `~/.config/photo-drop/phone-token`.
@@ -96,28 +92,19 @@ If you only want **Share** to the Claude app, just install the app (see
       ```
 
    4. In the app, tap the gear at the top right, then **Scan QR code**, then **Save**.
-   5. Clear the terminal and delete the `phone-token` file. The token now lives only on
-      your phone, encrypted.
+   5. Clear the terminal and delete `phone-token`. The token now lives only on your phone,
+      encrypted.
 
-   Without a QR code: tap the gear and fill in **Repository** with
-   `<your-username>/photo-drop-inbox` and **Access token** with the phone token, then tap
-   **Save**.
+   Or, without a QR code: tap the gear, enter `<your-username>/photo-drop-inbox` as the
+   **Repository** and the phone token as the **Access token**, and tap **Save**.
 
-### Set up other computers
+### 3. Set up other computers
 
-1. **The plugin installs itself:** it's tied to your Claude account. If Claude doesn't show
-   it, restart Claude. If it's still missing, install it as on your first computer.
-2. **Create the config file.** Make this folder (on Windows, create the `.config` and
-   `photo-drop` folders yourself):
-
-   | System | Folder |
-   |---|---|
-   | Linux, macOS | `~/.config/photo-drop/` |
-   | Windows | `C:\Users\<you>\.config\photo-drop\` |
-
-   In it, create a file named `config.json` with these contents, with `your-username`
-   replaced by your GitHub username. It should match `config.json` on your first computer.
-   (If Notepad saves it as `config.json.txt`, that works too.)
+1. **The plugin installs itself,** because it's tied to your Claude account. If Claude
+   doesn't show it, restart Claude.
+2. **Create the config file.** Make the folder `~/.config/photo-drop/` (on Windows, create
+   `C:\Users\<you>\.config\photo-drop\` yourself). In it, create `config.json` with these
+   contents, replacing `your-username` with your GitHub username:
 
    ```json
    {
@@ -126,31 +113,34 @@ If you only want **Share** to the Claude app, just install the app (see
    }
    ```
 
-3. **Make a new read-only access token** for this computer and save it, alone, in a file
-   named `token` in the same folder (`token.txt` works too). On Linux and macOS, run
-   `chmod 600 ~/.config/photo-drop/token`.
-4. **Restart Claude.**
+   It should match the `config.json` from step 1.1. (If Notepad saves it as
+   `config.json.txt`, that works too.)
+
+3. **Make a new read-only access token** and paste it into a new file named `token` in the
+   same folder (`token.txt` works too). On Linux and macOS, run
+   `chmod 600 ~/.config/photo-drop/token` so only you can read it.
 
 ## Usage
 
-- Take photos with the shutter button, or tap **+** to add pictures from your files. You
-  can also share images into Photo Drop from other apps.
+- Take photos, or tap **+** to add pictures from your files. You can also share images into
+  Photo Drop from other apps.
 - Tap **x** on a photo to remove it.
-- **Share** opens the Claude app with the photos attached.
-- **Send** uploads them. Then ask Claude Code or Cowork something like "look at the photo I
-  just sent" or "I'm about to send two photos, wait for them".
-- Once every photo is sent, the trash button clears the list.
-
-The app's copies of your photos are deleted the next time it starts.
+- **Share** opens the Claude app with the photos attached. **Send** uploads them; then ask
+  Claude Code or Cowork something like "look at the photo I just sent" or "I'm about to
+  send two photos, wait for them".
+- Once every photo is sent, the trash button deletes them from the app.
 
 ## Troubleshooting
 
 - **"GitHub rejected the token"** or **"The token can't upload…":** the phone token is
   wrong, expired, or lacks Contents: Read and write on the inbox. Make a new one and enter
-  it again (see [Set up your phone](#set-up-your-phone)).
+  it again (step 2).
 - **"Inbox not found":** check the repository name in the app's settings.
 - **Claude says photo-drop is not configured:** the computer is missing `config.json` or
-  `token` in its photo-drop folder.
+  `token` in its photo-drop folder (steps 1 and 3).
+- **Replaced a computer's token, but Claude still uses the old one:** the plugin reads
+  `config.json` and `token` once, when Claude first uses it. Restart Claude after changing
+  them.
 - **Claude doesn't list the photo-drop tools:** make sure the plugin is installed and
   enabled, then restart Claude.
 

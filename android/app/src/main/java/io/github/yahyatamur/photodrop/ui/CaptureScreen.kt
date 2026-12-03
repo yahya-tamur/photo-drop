@@ -295,12 +295,6 @@ private fun PhotoStrip(
         verticalAlignment = Alignment.CenterVertically,
     ) {
         Box(Modifier.weight(1f), contentAlignment = Alignment.CenterStart) {
-            if (photos.isEmpty()) {
-                Text(
-                    "Photos you take appear here", color = Palette.Muted, fontSize = 13.sp,
-                    modifier = Modifier.padding(start = 16.dp),
-                )
-            }
             LazyRow(
                 state = listState,
                 contentPadding = PaddingValues(start = 16.dp, end = 12.dp),

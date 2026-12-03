@@ -78,7 +78,7 @@ fun SettingsDialog(store: SettingsStore, onDismiss: () -> Unit) {
                             } else {
                                 repo = qr.repo; tag = qr.tag; token = qr.token
                                 if (qr.api != null) api = qr.api
-                                scanNote = "Scanned. Tap Save to keep it."
+                                scanNote = null
                             }
                         }
                     },
@@ -98,10 +98,6 @@ fun SettingsDialog(store: SettingsStore, onDismiss: () -> Unit) {
                     singleLine = true,
                     visualTransformation = PasswordVisualTransformation(),
                     keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Password, imeAction = ImeAction.Done),
-                )
-                Text(
-                    "Fine-grained token with Contents: read and write on the inbox repository only.",
-                    fontSize = 12.sp,
                 )
                 if (BuildConfig.ALLOW_API_OVERRIDE) {
                     OutlinedTextField(
