@@ -1,0 +1,41 @@
+# Installed into the private inbox repo as .github/workflows/cleanup.yml by setup.sh.
+#
+# Runs once a day and deletes every release asset older than 24 hours, so a photo
+# stays available for 24-48 hours. One short run a day uses ~30 Actions minutes
+# a month (each run is billed as at least one minute).
+name: cleanup
+
+on:
+  schedule:
+    - cron: "41 9 * * *"   # daily, 09:41 UTC (off the hour: scheduled runs on the hour are often delayed)
+  workflow_dispatch:
+    inputs:
+      max_age_hours:
+        description: "Delete assets older than this many hours"
+        default: "24"
+
+permissions:
+  contents: write
+
+jobs:
+  clean:
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    steps:
+      - name: Delete old photos
+        env:
+          GH_TOKEN: ${{ github.token }}
+          REPO: ${{ github.repository }}
+          TAG: inbox
+          MAX_AGE_HOURS: ${{ inputs.max_age_hours || '24' }}
+        run: |
+          set -euo pipefail
+          cutoff=$(( $(date -u +%s) - MAX_AGE_HOURS * 3600 ))
+          id=$(gh api "repos/$REPO/releases/tags/$TAG" --jq .id)
+          old=$(gh api --paginate "repos/$REPO/releases/$id/assets?per_page=100" \
+                  --jq ".[] | select((.created_at | fromdateiso8601) < $cutoff) | \"\(.id) \(.name)\"")
+          if [ -z "$old" ]; then echo "Nothing older than ${MAX_AGE_HOURS} h."; exit 0; fi
+          echo "$old" | while read -r asset_id name; do
+            gh api -X DELETE "repos/$REPO/releases/assets/$asset_id"
+            echo "deleted $name"
+          done

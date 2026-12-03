@@ -1,0 +1,12 @@
+{
+  "name": "photo-drop",
+  "version": "0.1.0",
+  "description": "Lets Claude read the most recent photos uploaded from your phone to your private photo-drop inbox.",
+  "author": { "name": "yahya-tamur" },
+  "mcpServers": {
+    "photo-drop": {
+      "command": "python3",
+      "args": ["${CLAUDE_PLUGIN_ROOT}/server.py"]
+    }
+  }
+}

@@ -1,12 +1,18 @@
 {
-  "name": "photo-drop-test",
-  "owner": { "name": "photo-drop" },
-  "description": "Test marketplace: checks that MCP tools can return images to Claude Code and Cowork.",
+  "name": "photo-drop",
+  "owner": { "name": "yahya-tamur" },
+  "description": "Phone photos for Claude: strip metadata on the phone, read recent photos from Claude Code and Cowork.",
   "plugins": [
+    {
+      "name": "photo-drop",
+      "source": "./plugins/photo-drop",
+      "description": "Lets Claude read the most recent photos uploaded from your phone.",
+      "version": "0.1.0"
+    },
     {
       "name": "image-test",
       "source": "./plugins/image-test",
-      "description": "One MCP tool that returns a freshly generated test image.",
+      "description": "Diagnostic: one MCP tool that returns a generated test image.",
       "version": "0.1.0"
     }
   ]
