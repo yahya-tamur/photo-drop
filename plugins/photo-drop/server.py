@@ -7,6 +7,8 @@ private "inbox" repository, and returns them to Claude as image content.
 Configuration (see the repo README):
   ~/.config/photo-drop/config.json   {"repo": "owner/photo-drop-inbox", "tag": "inbox"}
   ~/.config/photo-drop/token         a fine-grained token with Contents: read on that repo
+  (On Windows that folder is C:\\Users\\<you>\\.config\\photo-drop. Notepad's
+  token.txt and config.json.txt are accepted too.)
   PHOTO_DROP_TOKEN / PHOTO_DROP_CONFIG environment variables override the files.
 
 Upload protocol used by the phone:
@@ -51,10 +53,19 @@ def config_dir():
     return os.path.join(base, "photo-drop")
 
 
+def _existing(name):
+    """The file in the config dir, or its Notepad-style "<name>.txt" twin if only that exists."""
+    path = os.path.join(config_dir(), name)
+    if not os.path.exists(path) and os.path.exists(path + ".txt"):
+        return path + ".txt"
+    return path
+
+
 def load_config():
-    path = os.environ.get("PHOTO_DROP_CONFIG") or os.path.join(config_dir(), "config.json")
+    path = os.environ.get("PHOTO_DROP_CONFIG") or _existing("config.json")
     try:
-        with open(path) as f:
+        # utf-8-sig: tolerate the byte-order mark some Windows editors write.
+        with open(path, encoding="utf-8-sig") as f:
             cfg = json.load(f)
     except FileNotFoundError:
         raise ConfigError(
@@ -70,9 +81,9 @@ def load_config():
 
     token = os.environ.get("PHOTO_DROP_TOKEN")
     if not token:
-        token_path = os.path.expanduser(cfg.get("token_file") or os.path.join(config_dir(), "token"))
+        token_path = os.path.expanduser(cfg.get("token_file") or _existing("token"))
         try:
-            with open(token_path) as f:
+            with open(token_path, encoding="utf-8-sig") as f:
                 token = f.read().strip()
         except FileNotFoundError:
             raise ConfigError(

@@ -69,9 +69,9 @@ cat <<EOF
 
 Inbox ready: $repo, release '$tag' (id $release_id).
 
-Next, create two fine-grained tokens at https://github.com/settings/personal-access-tokens/new
-(Repository access: "Only select repositories" → $repo):
+Next, make an access token for each device (see the README) at
+https://github.com/settings/personal-access-tokens/new, with access to $repo only:
 
-  phone   Contents: Read and write   → paste into the Android app (mock: $cfg_dir/phone-token)
-  reader  Contents: Read-only        → save as $cfg_dir/token on each computer (chmod 600)
+  this computer   Contents: Read-only        → save as $cfg_dir/token (chmod 600)
+  your phone      Contents: Read and write   → scan in with inbox/phone-qr.py
 EOF

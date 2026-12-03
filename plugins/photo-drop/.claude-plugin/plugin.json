@@ -1,6 +1,6 @@
 {
   "name": "photo-drop",
-  "version": "0.1.0",
+  "version": "0.1.1",
   "description": "Lets Claude read the most recent photos uploaded from your phone to your private photo-drop inbox.",
   "author": { "name": "yahya-tamur" },
   "mcpServers": {

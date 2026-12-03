@@ -29,7 +29,7 @@ import io.github.yahyatamur.photodrop.BuildConfig
 import io.github.yahyatamur.photodrop.SettingsStore
 import org.json.JSONObject
 
-/** What `inbox/phone-qr.sh` puts in its QR code. */
+/** What `inbox/phone-qr.py` puts in its QR code. */
 private data class QrSettings(val repo: String, val tag: String, val token: String, val api: String?)
 
 private fun parseQr(raw: String?): QrSettings? = runCatching {

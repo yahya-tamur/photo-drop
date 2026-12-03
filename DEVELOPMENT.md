@@ -27,7 +27,7 @@ Claude Code / Cowork ── photo-drop plugin ────┘ (read-only token)
 | `plugins/photo-drop/` | Claude plugin: a local MCP server (`server.py`, Python standard library only) |
 | `plugins/image-test/` | Diagnostic plugin: checks that tool images reach Claude |
 | `inbox/setup.sh` | Creates the private inbox repo, its cleanup workflow and release |
-| `inbox/phone-qr.sh` | Shows the phone's settings (repo, tag, phone token) as a QR code for the app |
+| `inbox/phone-qr.py` | Shows the phone's settings (repo, tag, phone token) as a QR code for the app |
 | `inbox/cleanup.yml` | The daily cleanup workflow (installed into the inbox repo by `setup.sh`) |
 | `android/` | The Android app (Kotlin, Jetpack Compose, CameraX) |
 | `mock-phone/phone.py` | Stand-in for the Android app (needs Pillow) |
@@ -86,7 +86,7 @@ JAVA_HOME=/opt/android-studio/jbr ANDROID_HOME=~/Android/Sdk ./gradlew assembleR
 # → app/build/outputs/apk/release/app-release.apk
 ```
 
-**QR code format** (`inbox/phone-qr.sh` → Settings → Scan QR code): compact JSON
+**QR code format** (`inbox/phone-qr.py` → Settings → Scan QR code): compact JSON
 `{"photo-drop":1,"repo":"owner/name","tag":"inbox","token":"…"}`, plus `"api"` when
 `PHOTO_DROP_API` is set (only debug builds use it). Scanning uses Google's code scanner from
 Play services, so the app doesn't need its own camera permission for it.
