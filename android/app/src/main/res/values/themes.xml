@@ -1,0 +1,9 @@
+<resources>
+    <style name="Theme.PhotoDrop" parent="android:Theme.Material.NoActionBar">
+        <item name="android:windowBackground">@color/ground</item>
+        <item name="android:statusBarColor">@android:color/transparent</item>
+        <item name="android:navigationBarColor">@android:color/transparent</item>
+    </style>
+    <color name="ground">#0E0F11</color>
+    <color name="accent">#F5B83D</color>
+</resources>

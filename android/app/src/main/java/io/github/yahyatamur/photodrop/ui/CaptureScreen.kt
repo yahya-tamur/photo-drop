@@ -1,0 +1,487 @@
+package io.github.yahyatamur.photodrop.ui
+
+import androidx.compose.ui.text.style.LineHeightStyle
+import androidx.compose.ui.text.PlatformTextStyle
+import androidx.compose.ui.text.TextStyle
+import android.Manifest
+import android.content.ActivityNotFoundException
+import android.content.pm.PackageManager
+import androidx.activity.compose.rememberLauncherForActivityResult
+import androidx.activity.result.contract.ActivityResultContracts
+import androidx.camera.core.CameraSelector
+import androidx.camera.core.ImageCapture
+import androidx.camera.core.ImageCaptureException
+import androidx.camera.core.ImageProxy
+import androidx.camera.view.CameraController
+import androidx.camera.view.LifecycleCameraController
+import androidx.camera.view.PreviewView
+import androidx.compose.animation.core.animateFloatAsState
+import androidx.compose.animation.core.tween
+import androidx.compose.foundation.BorderStroke
+import androidx.compose.foundation.Image
+import androidx.compose.foundation.background
+import androidx.compose.foundation.border
+import androidx.compose.foundation.layout.Arrangement
+import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.PaddingValues
+import androidx.compose.foundation.layout.Row
+import androidx.compose.foundation.layout.Spacer
+import androidx.compose.foundation.layout.fillMaxSize
+import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.navigationBarsPadding
+import androidx.compose.foundation.layout.offset
+import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.size
+import androidx.compose.foundation.layout.statusBarsPadding
+import androidx.compose.foundation.layout.width
+import androidx.compose.foundation.lazy.LazyRow
+import androidx.compose.foundation.lazy.items
+import androidx.compose.foundation.lazy.rememberLazyListState
+import androidx.compose.foundation.shape.CircleShape
+import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.material3.CircularProgressIndicator
+import androidx.compose.material3.Icon
+import androidx.compose.material3.Text
+import androidx.compose.runtime.Composable
+import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.remember
+import androidx.compose.runtime.rememberCoroutineScope
+import androidx.compose.runtime.saveable.rememberSaveable
+import androidx.compose.runtime.setValue
+import androidx.compose.ui.Alignment
+import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.alpha
+import androidx.compose.ui.draw.clip
+import androidx.compose.ui.draw.rotate
+import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.layout.ContentScale
+import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.res.painterResource
+import androidx.compose.ui.semantics.contentDescription
+import androidx.compose.ui.semantics.semantics
+import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.style.TextAlign
+import androidx.compose.ui.unit.dp
+import androidx.compose.ui.unit.sp
+import androidx.compose.ui.viewinterop.AndroidView
+import androidx.core.content.ContextCompat
+import androidx.lifecycle.compose.LocalLifecycleOwner
+import io.github.yahyatamur.photodrop.PhotoDropViewModel
+import io.github.yahyatamur.photodrop.PhotoItem
+import io.github.yahyatamur.photodrop.PhotoState
+import io.github.yahyatamur.photodrop.R
+import kotlinx.coroutines.delay
+import kotlinx.coroutines.launch
+
+@Composable
+fun CaptureScreen(vm: PhotoDropViewModel) {
+    val context = LocalContext.current
+    var showSettings by rememberSaveable { mutableStateOf(false) }
+
+    val pickFiles = rememberLauncherForActivityResult(ActivityResultContracts.OpenMultipleDocuments()) { uris ->
+        if (uris.isNotEmpty()) vm.addUris(uris)
+    }
+
+    Column(
+        Modifier
+            .fillMaxSize()
+            .background(Palette.Ground),
+    ) {
+        CameraArea(
+            vm = vm,
+            onOpenSettings = { showSettings = true },
+            modifier = Modifier
+                .weight(1f)
+                .fillMaxWidth(),
+        )
+
+        PhotoStrip(
+            photos = vm.photos,
+            onRemove = vm::remove,
+            onClearSent = vm::clearSent,
+            onAdd = { pickFiles.launch(arrayOf("image/*")) },
+            modifier = Modifier.padding(top = 10.dp),
+        )
+
+        Row(
+            Modifier
+                .fillMaxWidth()
+                .navigationBarsPadding()
+                .padding(start = 16.dp, end = 16.dp, top = 14.dp, bottom = 16.dp),
+            horizontalArrangement = Arrangement.spacedBy(12.dp),
+        ) {
+            val enabled = vm.hasReadyPhotos
+            ActionButton(
+                icon = R.drawable.ic_share, title = "Share", subtitle = "Claude app",
+                primary = false, enabled = enabled, modifier = Modifier.weight(1f),
+            ) {
+                val intent = vm.shareIntent(context) ?: return@ActionButton
+                try {
+                    context.startActivity(intent)
+                } catch (e: ActivityNotFoundException) {
+                    vm.showStatus("No app to share with")
+                }
+            }
+            ActionButton(
+                icon = R.drawable.ic_computer, title = "Send", subtitle = "Computers",
+                primary = true, enabled = enabled && !vm.sending, modifier = Modifier.weight(1f),
+            ) {
+                if (!vm.send()) showSettings = true
+            }
+        }
+    }
+
+    if (showSettings) {
+        SettingsDialog(store = vm.settingsStore, onDismiss = { showSettings = false })
+    }
+}
+
+@Composable
+private fun CameraArea(vm: PhotoDropViewModel, onOpenSettings: () -> Unit, modifier: Modifier) {
+    val context = LocalContext.current
+    val lifecycleOwner = LocalLifecycleOwner.current
+    val scope = rememberCoroutineScope()
+
+    var hasPermission by remember {
+        mutableStateOf(ContextCompat.checkSelfPermission(context, Manifest.permission.CAMERA) == PackageManager.PERMISSION_GRANTED)
+    }
+    val requestPermission = rememberLauncherForActivityResult(ActivityResultContracts.RequestPermission()) { hasPermission = it }
+    LaunchedEffect(Unit) { if (!hasPermission) requestPermission.launch(Manifest.permission.CAMERA) }
+
+    var flashOn by rememberSaveable { mutableStateOf(false) }
+    var front by rememberSaveable { mutableStateOf(false) }
+    var flashing by remember { mutableStateOf(false) }
+    val flipAngle by animateFloatAsState(if (front) 180f else 0f, tween(300), label = "flip")
+
+    val controller = remember {
+        LifecycleCameraController(context).apply {
+            setEnabledUseCases(CameraController.IMAGE_CAPTURE)
+            imageCaptureMode = ImageCapture.CAPTURE_MODE_MINIMIZE_LATENCY
+        }
+    }
+    LaunchedEffect(hasPermission) { if (hasPermission) controller.bindToLifecycle(lifecycleOwner) }
+    LaunchedEffect(flashOn) { controller.imageCaptureFlashMode = if (flashOn) ImageCapture.FLASH_MODE_ON else ImageCapture.FLASH_MODE_OFF }
+    LaunchedEffect(front) {
+        val selector = if (front) CameraSelector.DEFAULT_FRONT_CAMERA else CameraSelector.DEFAULT_BACK_CAMERA
+        if (runCatching { controller.hasCamera(selector) }.getOrDefault(true)) controller.cameraSelector = selector
+    }
+
+    Box(
+        modifier
+            .clip(RoundedCornerShape(bottomStart = 32.dp, bottomEnd = 32.dp))
+            .background(Color(0xFF2A2F36)),
+    ) {
+        if (hasPermission) {
+            AndroidView(
+                modifier = Modifier.fillMaxSize(),
+                factory = { ctx ->
+                    PreviewView(ctx).apply {
+                        // TextureView-based, so the rounded clip applies to the preview too.
+                        implementationMode = PreviewView.ImplementationMode.COMPATIBLE
+                        scaleType = PreviewView.ScaleType.FILL_CENTER
+                        this.controller = controller
+                    }
+                },
+            )
+        } else {
+            Column(
+                Modifier.align(Alignment.Center).padding(32.dp),
+                horizontalAlignment = Alignment.CenterHorizontally,
+                verticalArrangement = Arrangement.spacedBy(16.dp),
+            ) {
+                Text("Camera access is off", color = Palette.Text, fontSize = 17.sp, fontWeight = FontWeight.SemiBold)
+                Text(
+                    "You can still add photos from files with +.",
+                    color = Palette.Muted, fontSize = 14.sp, textAlign = TextAlign.Center,
+                )
+                PillButton("Allow camera") { requestPermission.launch(Manifest.permission.CAMERA) }
+            }
+        }
+
+        if (flashing) Box(Modifier.fillMaxSize().background(Color.White.copy(alpha = 0.75f)))
+
+        // Settings: top right, out of the way.
+        RoundIconButton(
+            icon = R.drawable.ic_settings, description = "Inbox settings", size = 44,
+            modifier = Modifier.align(Alignment.TopEnd).statusBarsPadding().padding(12.dp),
+            onClick = onOpenSettings,
+        )
+
+        vm.status?.let { text ->
+            Box(
+                Modifier
+                    .align(Alignment.TopCenter)
+                    .statusBarsPadding()
+                    .padding(top = 64.dp, start = 24.dp, end = 24.dp)
+                    .clip(RoundedCornerShape(22.dp))
+                    .background(Color(0xCC0E0F11))
+                    .padding(horizontal = 18.dp, vertical = 10.dp)
+                    .semantics { contentDescription = text },
+            ) {
+                Text(
+                    text,
+                    color = if (text.startsWith("Upload failed") || text.startsWith("Couldn't")) Palette.Error else Palette.Text,
+                    fontSize = 14.sp, fontWeight = FontWeight.Medium, textAlign = TextAlign.Center,
+                )
+            }
+        }
+
+        Row(
+            Modifier
+                .align(Alignment.BottomCenter)
+                .fillMaxWidth()
+                .padding(bottom = 24.dp),
+            verticalAlignment = Alignment.CenterVertically,
+        ) {
+            Box(Modifier.weight(1f), contentAlignment = Alignment.Center) {
+                RoundIconButton(
+                    icon = R.drawable.ic_flash,
+                    description = if (flashOn) "Flash on" else "Flash off",
+                    active = flashOn,
+                    onClick = { flashOn = !flashOn },
+                )
+            }
+            Box(Modifier.weight(1f), contentAlignment = Alignment.Center) {
+                ShutterButton(enabled = hasPermission) {
+                    flashing = true
+                    scope.launch { delay(120); flashing = false }
+                    controller.takePicture(
+                        ContextCompat.getMainExecutor(context),
+                        object : ImageCapture.OnImageCapturedCallback() {
+                            override fun onCaptureSuccess(image: ImageProxy) {
+                                val rotation = image.imageInfo.rotationDegrees
+                                val crop = android.graphics.Rect(image.cropRect)
+                                val buf = image.planes[0].buffer
+                                val bytes = ByteArray(buf.remaining()).also { buf.get(it) }
+                                image.close()
+                                vm.addCameraCapture(bytes, rotation, crop)
+                            }
+
+                            override fun onError(exception: ImageCaptureException) {
+                                vm.showStatus("Couldn't take the photo")
+                            }
+                        },
+                    )
+                }
+            }
+            Box(Modifier.weight(1f), contentAlignment = Alignment.Center) {
+                RoundIconButton(
+                    icon = R.drawable.ic_flip,
+                    description = if (front) "Switch to back camera" else "Switch to front camera",
+                    iconModifier = Modifier.rotate(flipAngle),
+                    onClick = { front = !front },
+                )
+            }
+        }
+    }
+}
+
+@Composable
+private fun PhotoStrip(
+    photos: List<PhotoItem>, onRemove: (String) -> Unit, onClearSent: () -> Unit, onAdd: () -> Unit, modifier: Modifier,
+) {
+    val listState = rememberLazyListState()
+    LaunchedEffect(photos.size) { if (photos.isNotEmpty()) listState.animateScrollToItem(photos.size - 1) }
+
+    Row(
+        modifier
+            .fillMaxWidth()
+            .height(92.dp)
+            .padding(end = 16.dp),
+        verticalAlignment = Alignment.CenterVertically,
+    ) {
+        Box(Modifier.weight(1f), contentAlignment = Alignment.CenterStart) {
+            if (photos.isEmpty()) {
+                Text(
+                    "Photos you take appear here", color = Palette.Muted, fontSize = 13.sp,
+                    modifier = Modifier.padding(start = 16.dp),
+                )
+            }
+            LazyRow(
+                state = listState,
+                contentPadding = PaddingValues(start = 16.dp, end = 12.dp),
+                horizontalArrangement = Arrangement.spacedBy(2.dp),
+                verticalAlignment = Alignment.CenterVertically,
+            ) {
+                items(photos, key = { it.id }) { p ->
+                    Thumbnail(
+                        photo = p,
+                        number = photos.indexOf(p) + 1,
+                        isLast = p.id == photos.last().id,
+                        onRemove = { onRemove(p.id) },
+                    )
+                }
+            }
+        }
+        // Once everything has been sent, offer to clear the strip in one tap.
+        if (photos.isNotEmpty() && photos.all { it.state == PhotoState.Sent }) {
+            Spacer(Modifier.width(10.dp))
+            RoundIconButton(
+                icon = R.drawable.ic_trash, description = "Remove sent photos", size = 56,
+                background = Palette.Raised, onClick = onClearSent,
+            )
+        }
+        Spacer(Modifier.width(10.dp))
+        RoundIconButton(
+            icon = R.drawable.ic_plus, description = "Add photos from files", size = 56,
+            background = Palette.Raised, onClick = onAdd,
+        )
+    }
+}
+
+/** Tight line box so a digit sits in the optical centre of a small badge. */
+private val BadgeTextStyle = TextStyle(
+    lineHeight = 11.sp,
+    platformStyle = PlatformTextStyle(includeFontPadding = false),
+    lineHeightStyle = LineHeightStyle(LineHeightStyle.Alignment.Center, LineHeightStyle.Trim.Both),
+)
+
+@Composable
+private fun Thumbnail(photo: PhotoItem, number: Int, isLast: Boolean, onRemove: () -> Unit) {
+    // 54×72 tile with room around it for the remove button (top right) and the badge (bottom).
+    Box(Modifier.size(width = 66.dp, height = 92.dp)) {
+        val shape = RoundedCornerShape(10.dp)
+        Box(
+            Modifier
+                .align(Alignment.Center)
+                .size(width = 54.dp, height = 72.dp)
+                .clip(shape)
+                .background(Palette.Raised)
+                .then(if (isLast) Modifier.border(BorderStroke(2.dp, Palette.Accent), shape) else Modifier)
+                .semantics { contentDescription = "Photo $number" },
+        ) {
+            photo.thumb?.let { Image(it, null, Modifier.fillMaxSize(), contentScale = ContentScale.Crop) }
+            if (photo.state == PhotoState.Processing || photo.state == PhotoState.Uploading) {
+                Box(Modifier.fillMaxSize().background(Palette.Scrim), contentAlignment = Alignment.Center) {
+                    CircularProgressIndicator(Modifier.size(20.dp), color = Palette.Text, strokeWidth = 2.5.dp)
+                }
+            }
+        }
+
+        val sent = photo.state == PhotoState.Sent
+        val failed = photo.state == PhotoState.Failed
+        Box(
+            Modifier
+                .align(Alignment.BottomCenter)
+                .offset(y = (-2).dp)
+                .height(20.dp)
+                .width(if (number > 9) 28.dp else 22.dp)
+                .clip(CircleShape)
+                .background(Palette.Ground)
+                .padding(2.dp)
+                .clip(CircleShape)
+                .background(
+                    when {
+                        failed -> Palette.Error
+                        sent || isLast -> Palette.Accent
+                        else -> Palette.BadgeGray
+                    }
+                ),
+            contentAlignment = Alignment.Center,
+        ) {
+            Text(
+                when { sent -> "✓"; failed -> "!"; else -> "$number" },
+                color = if (sent || isLast || failed) Palette.Ground else Palette.Text,
+                fontSize = 11.sp, fontWeight = FontWeight.SemiBold,
+                style = BadgeTextStyle,
+            )
+        }
+
+        RoundIconButton(
+            icon = R.drawable.ic_close, description = "Remove photo $number", size = 24, iconSize = 11,
+            background = Palette.CloseGray, ring = true,
+            modifier = Modifier.align(Alignment.TopEnd).offset(x = 0.dp, y = 2.dp),
+            onClick = onRemove,
+        )
+    }
+}
+
+@Composable
+private fun ActionButton(
+    icon: Int, title: String, subtitle: String, primary: Boolean, enabled: Boolean,
+    modifier: Modifier, onClick: () -> Unit,
+) {
+    val fg = if (primary) Palette.Ground else Palette.Text
+    androidx.compose.material3.Surface(
+        onClick = onClick,
+        enabled = enabled,
+        shape = RoundedCornerShape(16.dp),
+        color = if (primary) Palette.Accent else Palette.Surface,
+        border = if (primary) null else BorderStroke(1.5.dp, Palette.Line),
+        modifier = modifier.height(58.dp).alpha(if (enabled) 1f else 0.4f),
+    ) {
+        Row(
+            horizontalArrangement = Arrangement.Center,
+            verticalAlignment = Alignment.CenterVertically,
+        ) {
+            Icon(painterResource(icon), null, tint = fg, modifier = Modifier.size(20.dp))
+            Spacer(Modifier.width(10.dp))
+            Column {
+                Text(title, color = fg, fontSize = 15.sp, fontWeight = FontWeight.SemiBold, lineHeight = 18.sp)
+                Text(subtitle, color = fg.copy(alpha = 0.75f), fontSize = 11.sp, fontWeight = FontWeight.Medium, lineHeight = 13.sp)
+            }
+        }
+    }
+}
+
+@Composable
+private fun ShutterButton(enabled: Boolean, onClick: () -> Unit) {
+    androidx.compose.material3.Surface(
+        onClick = onClick,
+        enabled = enabled,
+        shape = CircleShape,
+        color = Color.Transparent,
+        border = BorderStroke(4.dp, Palette.Text),
+        modifier = Modifier.size(80.dp).semantics { contentDescription = "Take photo" },
+    ) {
+        Box(contentAlignment = Alignment.Center) {
+            Box(Modifier.size(64.dp).clip(CircleShape).background(if (enabled) Palette.Text else Palette.Muted))
+        }
+    }
+}
+
+@Composable
+private fun RoundIconButton(
+    icon: Int,
+    description: String,
+    modifier: Modifier = Modifier,
+    size: Int = 52,
+    iconSize: Int = 24,
+    active: Boolean = false,
+    background: Color = Palette.Scrim,
+    ring: Boolean = false,
+    iconModifier: Modifier = Modifier,
+    onClick: () -> Unit,
+) {
+    androidx.compose.material3.Surface(
+        onClick = onClick,
+        shape = CircleShape,
+        color = if (active) Palette.Accent else background,
+        border = if (ring) BorderStroke(2.dp, Palette.Ground) else null,
+        modifier = modifier.size(size.dp).semantics { contentDescription = description },
+    ) {
+        Box(contentAlignment = Alignment.Center) {
+            Icon(
+                painterResource(icon), null,
+                tint = if (active) Palette.Ground else Palette.Text,
+                modifier = iconModifier.size(iconSize.dp),
+            )
+        }
+    }
+}
+
+@Composable
+private fun PillButton(text: String, onClick: () -> Unit) {
+    androidx.compose.material3.Surface(
+        onClick = onClick, shape = RoundedCornerShape(22.dp), color = Palette.Accent,
+    ) {
+        Text(
+            text, color = Palette.Ground, fontWeight = FontWeight.SemiBold, fontSize = 15.sp,
+            modifier = Modifier.padding(horizontal = 20.dp, vertical = 12.dp),
+        )
+    }
+}
