@@ -1,0 +1,11 @@
+{
+  "name": "image-test",
+  "version": "0.1.0",
+  "description": "One MCP tool that returns a freshly generated test image, to check that tool images reach Claude.",
+  "mcpServers": {
+    "image-test": {
+      "command": "python3",
+      "args": ["${CLAUDE_PLUGIN_ROOT}/server.py"]
+    }
+  }
+}

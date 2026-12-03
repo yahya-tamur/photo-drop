@@ -1,0 +1,13 @@
+{
+  "name": "photo-drop-test",
+  "owner": { "name": "photo-drop" },
+  "description": "Test marketplace: checks that MCP tools can return images to Claude Code and Cowork.",
+  "plugins": [
+    {
+      "name": "image-test",
+      "source": "./plugins/image-test",
+      "description": "One MCP tool that returns a freshly generated test image.",
+      "version": "0.1.0"
+    }
+  ]
+}
