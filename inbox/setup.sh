@@ -26,7 +26,7 @@ if gh repo view "$repo" >/dev/null 2>&1; then
     || { echo "✘ $repo is not private. Refusing to continue." >&2; exit 1; }
 else
   gh repo create "$repo" --private --add-readme \
-    --description "Private photo inbox for photo-drop. Photos are release assets, deleted after 6-12 hours." >/dev/null
+    --description "Private photo inbox for photo-drop. Photos are release assets, deleted once Claude fetches them." >/dev/null
   echo "✔ created private repo $repo"
 fi
 
@@ -45,12 +45,12 @@ else
   echo "✔ installed cleanup workflow"
 fi
 
-# The release that holds the photos. Published (not draft) so a read-only token can see it.
+# The release that holds the photos. Published (not draft) so the devices' tokens can see it.
 if gh release view "$tag" --repo "$repo" >/dev/null 2>&1; then
   echo "✔ release '$tag' exists"
 else
   gh release create "$tag" --repo "$repo" --title "Photo inbox" \
-    --notes "Photos uploaded from the phone. Each asset is deleted 6-12 hours after upload." >/dev/null
+    --notes "Photos uploaded from the phone. Claude deletes each one once it fetches it; the cleanup workflow removes the rest." >/dev/null
   echo "✔ created release '$tag'"
 fi
 release_id=$(gh api "repos/$repo/releases/tags/$tag" --jq .id)
@@ -72,6 +72,6 @@ Inbox ready: $repo, release '$tag' (id $release_id).
 Next, make an access token for each device (see the README) at
 https://github.com/settings/personal-access-tokens/new, with access to $repo only:
 
-  this computer   Contents: Read-only        → save as $cfg_dir/token (chmod 600)
+  this computer   Contents: Read and write   → save as $cfg_dir/token (chmod 600)
   your phone      Contents: Read and write   → scan in with inbox/phone-qr.py
 EOF

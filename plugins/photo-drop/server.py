@@ -2,11 +2,12 @@
 """photo-drop MCP server (stdio, Python standard library only).
 
 Reads photos that the phone uploaded as assets of one GitHub release in a
-private "inbox" repository, and returns them to Claude as image content.
+private "inbox" repository, returns them to Claude as image content, and then
+deletes them from the inbox.
 
 Configuration (see the repo README):
   ~/.config/photo-drop/config.json   {"repo": "owner/photo-drop-inbox", "tag": "inbox"}
-  ~/.config/photo-drop/token         a fine-grained token with Contents: read on that repo
+  ~/.config/photo-drop/token         a fine-grained token with Contents: read and write on that repo
   (On Windows that folder is C:\\Users\\<you>\\.config\\photo-drop. Notepad's
   token.txt and config.json.txt are accepted too.)
   PHOTO_DROP_TOKEN / PHOTO_DROP_CONFIG environment variables override the files.
@@ -28,9 +29,9 @@ import urllib.request
 from datetime import datetime, timezone
 
 SERVER_NAME = "photo-drop"
-SERVER_VERSION = "0.1.0"
+SERVER_VERSION = "0.2.0"
 DEFAULT_PROTOCOL = "2025-06-18"
-API = "https://api.github.com"
+API = os.environ.get("PHOTO_DROP_API", "https://api.github.com").rstrip("/")  # override: tests only
 USER_AGENT = "photo-drop-mcp/" + SERVER_VERSION
 
 IMAGE_TYPES = {".jpg": "image/jpeg", ".jpeg": "image/jpeg", ".png": "image/png", ".webp": "image/webp"}
@@ -87,7 +88,7 @@ def load_config():
                 token = f.read().strip()
         except FileNotFoundError:
             raise ConfigError(
-                f"No GitHub token: set PHOTO_DROP_TOKEN or put a read-only token in {token_path}."
+                f"No GitHub token: set PHOTO_DROP_TOKEN or put a token in {token_path}."
             )
     if not token:
         raise ConfigError("The GitHub token is empty.")
@@ -98,6 +99,12 @@ def load_config():
 # ---------------------------------------------------------------- GitHub
 
 
+class GitHubError(RuntimeError):
+    def __init__(self, code, message):
+        super().__init__(message)
+        self.code = code
+
+
 class GitHub:
     def __init__(self, cfg):
         self.repo = cfg["repo"]
@@ -105,8 +112,10 @@ class GitHub:
         self.token = cfg["token"]
         self._release_id = None
 
-    def _request(self, url, accept="application/vnd.github+json"):
-        req = urllib.request.Request(url, headers={"Accept": accept, "User-Agent": USER_AGENT})
+    def _request(self, url, accept="application/vnd.github+json", method="GET"):
+        req = urllib.request.Request(
+            url, method=method, headers={"Accept": accept, "User-Agent": USER_AGENT}
+        )
         # Not forwarded on redirects: asset downloads redirect to a pre-signed
         # storage URL that rejects an extra Authorization header.
         req.add_unredirected_header("Authorization", f"Bearer {self.token}")
@@ -116,7 +125,10 @@ class GitHub:
         except urllib.error.HTTPError as e:
             detail = e.read().decode(errors="replace")[:300]
             if e.code in (401, 403):
-                hint = " Check that the token is valid and has Contents: read on " + self.repo + "."
+                hint = (
+                    " Check that the token is valid and has Contents: Read and write on "
+                    + self.repo + "."
+                )
             elif e.code == 404:
                 hint = (
                     f" Check that {self.repo} exists, the token can see it, and it has a "
@@ -124,7 +136,7 @@ class GitHub:
                 )
             else:
                 hint = ""
-            raise RuntimeError(f"GitHub API error {e.code} for {url}: {detail}{hint}") from None
+            raise GitHubError(e.code, f"GitHub API error {e.code} for {url}: {detail}{hint}") from None
         except urllib.error.URLError as e:
             raise RuntimeError(f"Could not reach GitHub: {e.reason}") from None
 
@@ -152,6 +164,9 @@ class GitHub:
         return self._request(
             f"{API}/repos/{self.repo}/releases/assets/{asset['id']}", accept="application/octet-stream"
         )
+
+    def delete(self, asset):
+        self._request(f"{API}/repos/{self.repo}/releases/assets/{asset['id']}", method="DELETE")
 
 
 # ---------------------------------------------------------------- inbox logic
@@ -194,7 +209,11 @@ def describe(a):
 
 
 def image_blocks(gh, photos):
-    """Text label + image for each photo, oldest first so 'photo 1' is the earliest."""
+    """Text label + image for each photo, oldest first so 'photo 1' is the earliest.
+
+    Once every photo has been downloaded, they are deleted from the inbox: from then on
+    the copy in this conversation is the only one.
+    """
     blocks = []
     ordered = sorted(photos, key=lambda a: a["_t"])
     for i, a in enumerate(ordered, 1):
@@ -203,7 +222,33 @@ def image_blocks(gh, photos):
         blocks.append(
             {"type": "image", "data": base64.b64encode(data).decode(), "mimeType": image_type(a["name"])}
         )
+    blocks.append({"type": "text", "text": delete_photos(gh, ordered)})
     return blocks
+
+
+def delete_photos(gh, photos):
+    """Delete the photos from the inbox; return a note for Claude saying what happened."""
+    failed = None
+    for a in photos:
+        try:
+            gh.delete(a)
+        except GitHubError as e:
+            if e.code == 404:  # already gone, e.g. fetched on another computer
+                continue
+            failed = e
+            break
+        except RuntimeError as e:
+            failed = e
+            break
+    if failed is None:
+        n = len(photos)
+        return (f"{'This photo was' if n == 1 else f'These {n} photos were'} deleted from the inbox; "
+                "the copy above is the only one now.")
+    if isinstance(failed, GitHubError) and failed.code == 403:
+        return ("Could not delete the photos from the inbox: this computer's token is read-only. "
+                "They will be removed by the scheduled cleanup. To have them deleted right away, "
+                "give the token Contents: Read and write (see the photo-drop README).")
+    return f"Could not delete the photos from the inbox ({failed}). The scheduled cleanup will remove them."
 
 
 # ---------------------------------------------------------------- tools
@@ -221,43 +266,31 @@ def tool_list_recent_photos(gh, args):
     return [{"type": "text", "text": "\n".join(lines)}]
 
 
-def tool_get_recent_photos(gh, args):
-    count = clamp_int(args.get("count", 1), 1, MAX_COUNT)
+def tool_get_photos(gh, args):
+    expect = clamp_int(args.get("expect", 1), 1, MAX_COUNT)
     wait = clamp_int(args.get("wait_seconds", 0), 0, MAX_WAIT)
-    newer = args.get("newer_than_minutes")
     deadline = time.time() + wait
 
     while True:
         photos, pending = snapshot(gh)
-        if newer is not None:
-            cutoff = time.time() - float(newer) * 60
-            photos = [a for a in photos if a["_t"] >= cutoff]
-        ready = pending == 0 and len(photos) >= count
-        if ready or time.time() >= deadline:
+        if (pending == 0 and len(photos) >= expect) or time.time() >= deadline:
             break
         time.sleep(POLL_INTERVAL)
 
-    chosen = photos[:count]
     notes = []
-    if len(chosen) < count:
-        notes.append(f"Asked for {count} photo(s) but only {len(chosen)} matched.")
     if pending:
         notes.append(f"{pending} upload(s) still in progress; call again with wait_seconds to wait for them.")
-    if not chosen:
+    if not photos:
         return [{"type": "text", "text": " ".join(notes) or "The inbox is empty."}]
+    # Oldest first, so successive calls continue in the order the photos were sent.
+    chosen = photos[-MAX_COUNT:]
+    if len(photos) > MAX_COUNT:
+        notes.append(f"{len(photos) - MAX_COUNT} newer photo(s) are still in the inbox; "
+                     "call get_photos again now to get them.")
     blocks = image_blocks(gh, chosen)
     if notes:
         blocks.insert(0, {"type": "text", "text": " ".join(notes)})
     return blocks
-
-
-def tool_get_photo(gh, args):
-    name = args.get("name")
-    photos, _ = snapshot(gh)
-    for a in photos:
-        if a["name"] == name:
-            return image_blocks(gh, [a])
-    raise ValueError(f"No photo named {name!r} in the inbox (photos are deleted 6-12 hours after upload).")
 
 
 def clamp_int(v, lo, hi):
@@ -270,24 +303,26 @@ def clamp_int(v, lo, hi):
 
 TOOLS = [
     {
-        "name": "get_recent_photos",
+        "name": "get_photos",
         "description": (
-            "Get the most recent photo(s) the user took with their phone and uploaded to their "
-            "photo-drop inbox, as images. Use when the user refers to a photo they just took or sent "
-            "('look at the last photo', 'the two recent photos'). Photos are returned oldest first "
-            "and labelled 'Photo 1 of N'. If the user says they are about to take or are still "
-            "uploading a photo, set wait_seconds (e.g. 60) so the tool waits for uploads in progress."
+            "Get the photos the user sent from their phone to their photo-drop inbox, as images, "
+            "and delete them from the inbox. Returns the photos in the inbox oldest first, labelled "
+            f"'Photo 1 of N', at most {MAX_COUNT} per call (the oldest). Use when the user "
+            "refers to photos they took or sent ('look at the photo I sent'). If the user says they "
+            "are about to send or are still sending photos, set wait_seconds (e.g. 60) and expect "
+            "(how many photos) so the tool waits for them. To see what is in the inbox without "
+            "deleting anything, use list_recent_photos. If the result says more photos are still in the "
+            "inbox, call again until you have them all."
         ),
         "inputSchema": {
             "type": "object",
             "properties": {
-                "count": {"type": "integer", "minimum": 1, "maximum": MAX_COUNT, "default": 1,
-                          "description": "How many of the newest photos to return."},
+                "expect": {"type": "integer", "minimum": 1, "maximum": MAX_COUNT, "default": 1,
+                           "description": "With wait_seconds: wait until at least this many photos are in "
+                                          "the inbox."},
                 "wait_seconds": {"type": "integer", "minimum": 0, "maximum": MAX_WAIT, "default": 0,
                                  "description": "Wait up to this long for uploads in progress, or until "
-                                                "`count` matching photos exist."},
-                "newer_than_minutes": {"type": "number", "minimum": 0,
-                                       "description": "Only consider photos uploaded within this many minutes."},
+                                                "`expect` photos are in the inbox."},
             },
             "additionalProperties": False,
         },
@@ -295,28 +330,17 @@ TOOLS = [
     {
         "name": "list_recent_photos",
         "description": "List photos in the user's photo-drop inbox (names, upload times, sizes) without "
-                       "downloading them, and report uploads in progress.",
+                       "downloading or deleting them, and report uploads in progress.",
         "inputSchema": {
             "type": "object",
             "properties": {"limit": {"type": "integer", "minimum": 1, "maximum": 100, "default": 10}},
             "additionalProperties": False,
         },
     },
-    {
-        "name": "get_photo",
-        "description": "Get one photo from the photo-drop inbox by its exact name (from list_recent_photos).",
-        "inputSchema": {
-            "type": "object",
-            "properties": {"name": {"type": "string"}},
-            "required": ["name"],
-            "additionalProperties": False,
-        },
-    },
 ]
 HANDLERS = {
-    "get_recent_photos": tool_get_recent_photos,
+    "get_photos": tool_get_photos,
     "list_recent_photos": tool_list_recent_photos,
-    "get_photo": tool_get_photo,
 }
 
 

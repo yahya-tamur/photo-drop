@@ -63,6 +63,11 @@ import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.statusBarsPadding
 import androidx.compose.foundation.layout.width
+import androidx.compose.foundation.layout.WindowInsets
+import androidx.compose.foundation.layout.asPaddingValues
+import androidx.compose.foundation.layout.statusBars
+import androidx.compose.ui.draw.clipToBounds
+import androidx.compose.ui.unit.Dp
 import androidx.compose.foundation.lazy.LazyRow
 import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.lazy.rememberLazyListState
@@ -110,7 +115,8 @@ fun CaptureScreen(vm: PhotoDropViewModel) {
     var showSettings by rememberSaveable { mutableStateOf(false) }
     var confirmDelete by remember { mutableStateOf<List<String>?>(null) }
 
-    LifecycleEventEffect(Lifecycle.Event.ON_RESUME) { vm.onResume() }
+    LifecycleEventEffect(Lifecycle.Event.ON_RESUME) { vm.onResume(); vm.startPolling() }
+    LifecycleEventEffect(Lifecycle.Event.ON_PAUSE) { vm.stopPolling() }
     // Back leaves delete mode first, then review.
     BackHandler(enabled = vm.deleting || vm.reviewId != null) {
         if (vm.deleting) vm.clearMarks() else vm.review(null)
@@ -152,10 +158,9 @@ fun CaptureScreen(vm: PhotoDropViewModel) {
                 .padding(start = 16.dp, end = 16.dp, top = 14.dp, bottom = 16.dp),
             horizontalArrangement = Arrangement.spacedBy(12.dp),
         ) {
-            val enabled = vm.hasReadyPhotos
             ActionButton(
                 icon = R.drawable.ic_share, title = "Share", subtitle = "Claude app",
-                primary = false, enabled = enabled, modifier = Modifier.weight(1f),
+                primary = false, enabled = vm.hasReadyPhotos, modifier = Modifier.weight(1f),
             ) {
                 val intent = vm.shareIntent(context) ?: return@ActionButton
                 try {
@@ -167,7 +172,7 @@ fun CaptureScreen(vm: PhotoDropViewModel) {
             }
             ActionButton(
                 icon = R.drawable.ic_computer, title = "Send", subtitle = "Computers",
-                primary = true, enabled = enabled && !vm.sending, modifier = Modifier.weight(1f),
+                primary = true, enabled = vm.hasUnsentPhotos && !vm.sending, modifier = Modifier.weight(1f),
             ) {
                 if (!vm.send()) showSettings = true
             }
@@ -192,13 +197,13 @@ fun CaptureScreen(vm: PhotoDropViewModel) {
     vm.keepPrompt?.let { prompt ->
         AlertDialog(
             onDismissRequest = { vm.answerKeepPrompt(keep = true) },
-            title = { Text(if (prompt.uploaded) "Upload complete. Keep images?" else "Keep images?") },
-            // Delete is the usual answer, so it's the filled button; dismissing keeps the photos.
+            title = { Text(if (prompt.ids.size == 1) "Clear photo?" else "Clear photos?") },
+            // Clear is the usual answer, so it's the filled button; dismissing keeps the photos.
             confirmButton = {
                 Button(
                     onClick = { vm.answerKeepPrompt(keep = false) },
                     colors = ButtonDefaults.buttonColors(containerColor = Palette.Accent, contentColor = Palette.Ground),
-                ) { Text("Delete", fontWeight = FontWeight.SemiBold) }
+                ) { Text("Clear", fontWeight = FontWeight.SemiBold) }
             },
             dismissButton = { TextButton(onClick = { vm.answerKeepPrompt(keep = true) }) { Text("Keep") } },
         )
@@ -269,8 +274,17 @@ private fun CameraArea(vm: PhotoDropViewModel, onOpenSettings: () -> Unit, modif
 
         if (flashing) Box(Modifier.fillMaxSize().background(Color.White.copy(alpha = 0.75f)))
 
-        val reviewed = vm.photos.firstOrNull { it.id == vm.reviewId }
-        if (reviewed != null) ReviewImage(reviewed, Modifier.fillMaxSize())
+        val reviewIndex = vm.photos.indexOfFirst { it.id == vm.reviewId }
+        val reviewed = vm.photos.getOrNull(reviewIndex)
+        if (reviewed != null) {
+            ReviewImage(
+                photo = reviewed,
+                previous = vm.photos.getOrNull(reviewIndex - 1),
+                next = vm.photos.getOrNull(reviewIndex + 1),
+                onSelect = vm::review,
+                modifier = Modifier.fillMaxSize(),
+            )
+        }
 
         if (reviewed != null || vm.deleting) {
             RoundIconButton(
@@ -356,65 +370,124 @@ private fun CameraArea(vm: PhotoDropViewModel, onOpenSettings: () -> Unit, modif
     }
 }
 
-/** The full photo in place of the camera: pinch to zoom, drag to pan, double-tap to zoom in or out. */
+/** How much of the previous and next photos shows at the sides. */
+private val PeekWidth = 14.dp
+/** Space between the photo's area and the peeking neighbours. */
+private val PeekGap = 10.dp
+/** Space above (below the status bar) and below the photo's area. */
+private val ReviewMarginTop = 16.dp
+private val ReviewMarginBottom = 20.dp
+
+/** Decodes a photo's stripped copy, or null while it isn't ready. */
 @Composable
-private fun ReviewImage(photo: PhotoItem, modifier: Modifier) {
-    val ready = photo.state != PhotoState.Processing
-    val bitmap by produceState<ImageBitmap?>(null, photo.id, ready) {
+private fun photoBitmap(photo: PhotoItem?): ImageBitmap? {
+    val ready = photo != null && photo.state != PhotoState.Processing
+    val bitmap by produceState<ImageBitmap?>(null, photo?.id, ready) {
         value = if (!ready) null else withContext(Dispatchers.IO) {
-            runCatching { BitmapFactory.decodeFile(photo.file.path)?.asImageBitmap() }.getOrNull()
+            runCatching { BitmapFactory.decodeFile(photo!!.file.path)?.asImageBitmap() }.getOrNull()
         }
     }
+    return bitmap
+}
+
+/**
+ * The full photo in place of the camera, inside an area with fixed margins, with the edges of
+ * the previous and next photos showing at the sides (tap one to go to it). The margins are the
+ * same whether or not there are neighbours. Pinch to zoom, drag to pan, double-tap to zoom in
+ * or out; zooming fills the area up to its edges, whatever the photo's shape.
+ */
+@Composable
+private fun ReviewImage(
+    photo: PhotoItem, previous: PhotoItem?, next: PhotoItem?,
+    onSelect: (String) -> Unit, modifier: Modifier,
+) {
+    val bitmap = photoBitmap(photo)
     var scale by remember(photo.id) { mutableFloatStateOf(1f) }
     var offset by remember(photo.id) { mutableStateOf(Offset.Zero) }
+    val topInset = WindowInsets.statusBars.asPaddingValues().calculateTopPadding()
 
-    BoxWithConstraints(modifier.background(Palette.Ground), contentAlignment = Alignment.Center) {
+    BoxWithConstraints(modifier.background(Palette.Ground)) {
         val density = LocalDensity.current
-        val boxW = with(density) { maxWidth.toPx() }
-        val boxH = with(density) { maxHeight.toPx() }
-        val image = bitmap
-        if (image == null) {
-            CircularProgressIndicator(Modifier.size(28.dp), color = Palette.Text, strokeWidth = 2.5.dp)
-            return@BoxWithConstraints
+        // The area the photo may fill.
+        val side = PeekWidth + PeekGap
+        val areaTop = topInset + ReviewMarginTop
+        val areaW = maxWidth - side * 2
+        val areaH = maxHeight - areaTop - ReviewMarginBottom
+        val boxW = with(density) { areaW.toPx() }
+        val boxH = with(density) { areaH.toPx() }
+
+        /** Size of an image fitted into the area, in dp. */
+        fun fitted(image: ImageBitmap): Pair<Dp, Dp> {
+            val fit = minOf(boxW / image.width, boxH / image.height)
+            return with(density) { (image.width * fit).toDp() to (image.height * fit).toDp() }
         }
-        // Size of the image when fitted, before zooming; panning stops at its edges.
-        val fit = minOf(boxW / image.width, boxH / image.height)
-        val fitW = image.width * fit
-        val fitH = image.height * fit
-        fun clamp(o: Offset, s: Float) = Offset(
-            o.x.coerceIn(-maxOf(0f, (fitW * s - boxW) / 2), maxOf(0f, (fitW * s - boxW) / 2)),
-            o.y.coerceIn(-maxOf(0f, (fitH * s - boxH) / 2), maxOf(0f, (fitH * s - boxH) / 2)),
-        )
-        Image(
-            image, "Photo under review",
-            contentScale = ContentScale.Fit,
-            modifier = Modifier
-                .fillMaxSize()
-                .pointerInput(photo.id) {
-                    detectTapGestures(onDoubleTap = { tap ->
-                        if (scale > 1f) {
-                            scale = 1f; offset = Offset.Zero
-                        } else {
-                            val c = tap - Offset(boxW / 2, boxH / 2)
-                            scale = 2.5f
-                            offset = clamp(c - c * 2.5f, 2.5f)
-                        }
-                    })
-                }
-                .pointerInput(photo.id) {
-                    detectTransformGestures { centroid, pan, zoom, _ ->
-                        val newScale = (scale * zoom).coerceIn(1f, 5f)
-                        // Keep the point under the fingers in place while zooming.
-                        val c = centroid - Offset(boxW / 2, boxH / 2)
-                        offset = clamp(c - (c - offset) * (newScale / scale) + pan, newScale)
-                        scale = newScale
+
+        // Neighbours: fitted like the current photo, placed so exactly PeekWidth of each shows.
+        for ((neighbour, isPrevious) in listOf(previous to true, next to false)) {
+            val image = photoBitmap(neighbour) ?: continue
+            val (w, h) = fitted(image)
+            val x = if (isPrevious) PeekWidth - w else maxWidth - PeekWidth
+            Image(
+                image, if (isPrevious) "Previous photo" else "Next photo",
+                contentScale = ContentScale.FillBounds,
+                modifier = Modifier
+                    .offset(x = x, y = areaTop + (areaH - h) / 2)
+                    .size(w, h)
+                    .clickable { onSelect(neighbour!!.id) },
+            )
+        }
+
+        Box(
+            Modifier
+                .offset(x = side, y = areaTop)
+                .size(areaW, areaH)
+                .clipToBounds(),
+            contentAlignment = Alignment.Center,
+        ) {
+            val image = bitmap
+            if (image == null) {
+                CircularProgressIndicator(Modifier.size(28.dp), color = Palette.Text, strokeWidth = 2.5.dp)
+                return@Box
+            }
+            // Size of the image when fitted, before zooming; panning stops at the area's edges.
+            val fit = minOf(boxW / image.width, boxH / image.height)
+            val fitW = image.width * fit
+            val fitH = image.height * fit
+            fun clamp(o: Offset, s: Float) = Offset(
+                o.x.coerceIn(-maxOf(0f, (fitW * s - boxW) / 2), maxOf(0f, (fitW * s - boxW) / 2)),
+                o.y.coerceIn(-maxOf(0f, (fitH * s - boxH) / 2), maxOf(0f, (fitH * s - boxH) / 2)),
+            )
+            Image(
+                image, "Photo under review",
+                contentScale = ContentScale.Fit,
+                modifier = Modifier
+                    .fillMaxSize()
+                    .pointerInput(photo.id) {
+                        detectTapGestures(onDoubleTap = { tap ->
+                            if (scale > 1f) {
+                                scale = 1f; offset = Offset.Zero
+                            } else {
+                                val c = tap - Offset(boxW / 2, boxH / 2)
+                                scale = 2.5f
+                                offset = clamp(c - c * 2.5f, 2.5f)
+                            }
+                        })
                     }
-                }
-                .graphicsLayer {
-                    scaleX = scale; scaleY = scale
-                    translationX = offset.x; translationY = offset.y
-                },
-        )
+                    .pointerInput(photo.id) {
+                        detectTransformGestures { centroid, pan, zoom, _ ->
+                            val newScale = (scale * zoom).coerceIn(1f, 5f)
+                            // Keep the point under the fingers in place while zooming.
+                            val c = centroid - Offset(boxW / 2, boxH / 2)
+                            offset = clamp(c - (c - offset) * (newScale / scale) + pan, newScale)
+                            scale = newScale
+                        }
+                    }
+                    .graphicsLayer {
+                        scaleX = scale; scaleY = scale
+                        translationX = offset.x; translationY = offset.y
+                    },
+            )
+        }
     }
 }
 
@@ -503,7 +576,13 @@ private fun Thumbnail(
                 onClick = onTap,
                 onLongClick = onLongPress,
             )
-            .semantics { contentDescription = if (marked) "Photo $number, marked for deletion" else "Photo $number" },
+            .semantics {
+                contentDescription = when {
+                    marked -> "Photo $number, marked for deletion"
+                    photo.state == PhotoState.Sent -> "Photo $number, sent to computers"
+                    else -> "Photo $number"
+                }
+            },
     ) {
         val shape = RoundedCornerShape(10.dp)
         Box(

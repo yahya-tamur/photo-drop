@@ -19,6 +19,7 @@ import androidx.lifecycle.viewModelScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.delay
+import kotlinx.coroutines.isActive
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
 import java.io.File
@@ -26,15 +27,26 @@ import java.util.UUID
 
 enum class PhotoState { Processing, Ready, Uploading, Sent, Failed }
 
+/**
+ * A photo in the strip. Photos waiting to be sent have no [assetId]; photos in the inbox
+ * ([PhotoState.Sent], the green check) have one, and leave the strip when they leave the inbox.
+ */
 data class PhotoItem(
     val id: String,
     val file: File,
     val thumb: ImageBitmap? = null,
     val state: PhotoState = PhotoState.Processing,
-)
+    val assetId: Long? = null,
+    /** When this app uploaded it (0 for photos found in the inbox). */
+    val sentAt: Long = 0,
+    /** Seen in an inbox listing at least once. */
+    val listed: Boolean = false,
+) {
+    val inInbox get() = assetId != null
+}
 
-/** Asked after photos leave the app: keep them in the strip, or delete them. */
-data class KeepPrompt(val uploaded: Boolean, val ids: List<String>)
+/** Asked when the user comes back from sharing: clear the shared photos that weren't sent, or keep them. */
+data class KeepPrompt(val ids: List<String>)
 
 class PhotoDropViewModel(app: Application) : AndroidViewModel(app) {
     private val dir = File(app.cacheDir, "photos")
@@ -61,6 +73,13 @@ class PhotoDropViewModel(app: Application) : AndroidViewModel(app) {
     /** Photos handed to the share target; the keep prompt appears once the user is back. */
     private var sharedIds: List<String>? = null
 
+    private var client: InboxClient? = null
+    private var pollJob: Job? = null
+    /** Names of photos this app is uploading right now, so the poll doesn't mistake them for new ones. */
+    private val uploadingNames = mutableSetOf<String>()
+    /** Inbox photos being deleted from the app, so the poll doesn't bring them back meanwhile. */
+    private val deletingAssets = mutableSetOf<Long>()
+
     init {
         // Stripped copies only live while the app runs.
         dir.deleteRecursively()
@@ -68,6 +87,7 @@ class PhotoDropViewModel(app: Application) : AndroidViewModel(app) {
     }
 
     val hasReadyPhotos get() = photos.any { it.state != PhotoState.Processing }
+    val hasUnsentPhotos get() = photos.any { it.state == PhotoState.Ready || it.state == PhotoState.Failed }
 
     fun addCameraCapture(jpeg: ByteArray, rotationDegrees: Int, crop: Rect?) =
         addPhoto { PhotoProcessor.fromCameraJpeg(jpeg, rotationDegrees, crop) }
@@ -107,8 +127,32 @@ class PhotoDropViewModel(app: Application) : AndroidViewModel(app) {
 
     fun deleteMarked() = delete(deleteMarks.toList())
 
-    /** Deletes photos and their stripped copies. A reviewed photo that goes is replaced by its neighbour. */
+    /**
+     * Deletes photos: from the app, and photos in the inbox from the inbox too. If deleting
+     * from the inbox fails, the next poll brings the photo back.
+     */
     fun delete(ids: Collection<String>) {
+        val assets = photos.filter { it.id in ids }.mapNotNull { it.assetId }
+        removeLocal(ids)
+        if (assets.isEmpty()) return
+        val c = client() ?: return
+        deletingAssets += assets
+        viewModelScope.launch {
+            var error: String? = null
+            for (a in assets) {
+                try {
+                    c.delete(a)
+                } catch (e: Exception) {
+                    error = e.message ?: "Delete failed"
+                }
+            }
+            deletingAssets -= assets.toSet()
+            error?.let { showStatus("Couldn't delete from the inbox: $it") }
+        }
+    }
+
+    /** Removes photos and their stripped copies from the app only. A reviewed photo that goes is replaced by its neighbour. */
+    private fun removeLocal(ids: Collection<String>) {
         val gone = ids.toSet()
         reviewId?.let { current ->
             if (current in gone) {
@@ -137,36 +181,112 @@ class PhotoDropViewModel(app: Application) : AndroidViewModel(app) {
     fun onResume() {
         val ids = sharedIds ?: return
         sharedIds = null
-        val left = ids.filter { id -> photos.any { it.id == id } }
-        if (left.isNotEmpty()) keepPrompt = KeepPrompt(uploaded = false, ids = left)
+        val left = ids.filter { id -> photos.any { it.id == id && !it.inInbox } }
+        if (left.isNotEmpty()) keepPrompt = KeepPrompt(left)
     }
 
-    /** Returns false when settings are missing, so the UI can open them. */
-    fun send(): Boolean {
+    /** Keeps the strip in step with the inbox while the app is on screen. */
+    fun startPolling() {
+        if (pollJob?.isActive == true) return
+        pollJob = viewModelScope.launch {
+            while (isActive) {
+                runCatching { syncInbox() }
+                delay(POLL_MILLIS)
+            }
+        }
+    }
+
+    fun stopPolling() {
+        pollJob?.cancel()
+        pollJob = null
+    }
+
+    private fun client(): InboxClient? {
         val settings = settingsStore.load()
-        if (!settings.isComplete) return false
+        if (!settings.isComplete) return null
+        return client?.takeIf { it.settings == settings } ?: InboxClient(settings).also { client = it }
+    }
+
+    /**
+     * Adds photos that are in the inbox but not in the app (sent from elsewhere, or before the
+     * app restarted) and removes photos that left the inbox (Claude fetched them, or the
+     * cleanup ran).
+     */
+    private suspend fun syncInbox() {
+        val c = client() ?: return
+        val listing = c.list()
+        if (c !== client) return // settings changed meanwhile
+        val listed = listing.map { it.assetId }.toSet()
+        val now = System.currentTimeMillis()
+        photos.replaceAll { if (it.assetId in listed && !it.listed) it.copy(listed = true) else it }
+        // A just-uploaded photo may not be listed yet, so it only counts as gone once it was
+        // listed, or a minute after the upload.
+        val gone = photos.filter { p ->
+            val a = p.assetId ?: return@filter false
+            a !in listed && a !in deletingAssets && (p.listed || now - p.sentAt > 60_000)
+        }
+        if (gone.isNotEmpty()) removeLocal(gone.map { it.id })
+        for (photo in listing) {
+            if (photo.name in uploadingNames || photo.assetId in deletingAssets) continue
+            if (photos.any { it.assetId == photo.assetId }) continue
+            addFromInbox(c, photo)
+        }
+    }
+
+    private fun addFromInbox(c: InboxClient, photo: InboxPhoto) {
+        val id = UUID.randomUUID().toString()
+        val file = File(dir, "$id.jpg")
+        photos += PhotoItem(id, file, assetId = photo.assetId, listed = true)
+        viewModelScope.launch {
+            try {
+                val thumb = withContext(Dispatchers.IO) {
+                    val jpeg = c.download(photo.assetId)
+                    file.writeBytes(jpeg)
+                    PhotoProcessor.thumbnail(jpeg)?.asImageBitmap()
+                }
+                update(id) { it.copy(thumb = thumb, state = PhotoState.Sent) }
+            } catch (e: Exception) {
+                removeLocal(listOf(id)) // the next poll tries again
+            }
+        }
+    }
+
+    /**
+     * Uploads the photos waiting to be sent. Each one gets the green check once GitHub has
+     * stored exactly its bytes; it stays in the app until it leaves the inbox.
+     * Returns false when settings are missing, so the UI can open them.
+     */
+    fun send(): Boolean {
+        val c = client() ?: return false
         val pending = photos.filter { it.state == PhotoState.Ready || it.state == PhotoState.Failed }
         if (pending.isEmpty() || sending) return true
         sending = true
         statusJob?.cancel()
         status = if (pending.size == 1) "Uploading 1 photo…" else "Uploading ${pending.size} photos…"
         viewModelScope.launch {
-            val uploader = InboxUploader(settings)
             var error: String? = null
-            val sent = mutableListOf<String>()
             // Every queued photo shows the spinner until its own upload finishes.
             pending.forEach { p -> update(p.id) { it.copy(state = PhotoState.Uploading) } }
             for (p in pending) {
                 if (photos.none { it.id == p.id }) continue // removed meanwhile
+                val name = InboxClient.randomName()
+                uploadingNames += name
                 try {
                     val bytes = withContext(Dispatchers.IO) { p.file.readBytes() }
-                    uploader.sendPhoto(bytes)
-                    update(p.id) { it.copy(state = PhotoState.Sent) }
-                    sent += p.id
+                    val assetId = c.sendPhoto(name, bytes)
+                    if (photos.none { it.id == p.id }) {
+                        runCatching { c.delete(assetId) } // deleted while it was uploading
+                    } else {
+                        update(p.id) {
+                            it.copy(state = PhotoState.Sent, assetId = assetId, sentAt = System.currentTimeMillis())
+                        }
+                    }
                 } catch (e: Exception) {
                     update(p.id) { it.copy(state = PhotoState.Failed) }
                     error = e.message ?: "Upload failed"
                     break
+                } finally {
+                    uploadingNames -= name
                 }
             }
             photos.replaceAll { if (it.state == PhotoState.Uploading) it.copy(state = PhotoState.Ready) else it }
@@ -176,8 +296,6 @@ class PhotoDropViewModel(app: Application) : AndroidViewModel(app) {
             } else {
                 statusJob?.cancel()
                 status = null
-                val left = sent.filter { id -> photos.any { it.id == id } }
-                if (left.isNotEmpty()) keepPrompt = KeepPrompt(uploaded = true, ids = left)
             }
         }
         return true
@@ -224,5 +342,6 @@ class PhotoDropViewModel(app: Application) : AndroidViewModel(app) {
 
     companion object {
         const val CLAUDE_PACKAGE = "com.anthropic.claude"
+        const val POLL_MILLIS = 5_000L
     }
 }
