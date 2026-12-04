@@ -14,18 +14,15 @@ deleted automatically 6 to 12 hours after upload. Copies already in a Claude con
 stay there. There is no server to run.
 
 > [!IMPORTANT]
-> **This uses GitHub Actions minutes from your own GitHub account.** The automatic
-> deletion is a GitHub Actions workflow in your private inbox repository. By default it
-> runs every 6 hours, which uses about **120 Actions minutes a month** (each run takes a
-> few seconds but GitHub bills at least one minute per run). GitHub Free includes 2,000
-> minutes a month for private repositories, shared by all your private repos; beyond your
-> plan's allowance, GitHub charges for minutes or stops running workflows, depending on
-> your spending limit. To run it less often, see
-> [Changing how long photos are kept](#changing-how-long-photos-are-kept).
+> **This uses GitHub Actions minutes from your own GitHub account.** The automatic deletion
+> is a GitHub Actions workflow in your inbox repository. By default it runs every 6 hours,
+> about **120 minutes a month**: each run takes seconds, but GitHub bills at least a minute.
+> GitHub Free includes 2,000 minutes a month, shared by all your private repositories. To
+> use fewer, see [Changing how long photos are kept](#changing-how-long-photos-are-kept).
 
 ## Setup
 
-### Before you start
+Only want **Share** to the Claude app? Just install the app (step 2.1).
 
 You'll need:
 
@@ -35,27 +32,12 @@ You'll need:
   Windows, install Python from the Microsoft Store: that version provides the `python3`
   command the plugin runs.
 - For step 1: the [GitHub CLI](https://cli.github.com/) (`gh`, logged in with
-  `gh auth login`) and `git`. On Windows, run its commands in Git Bash.
-
-Each phone and computer gets its own **access token**, so you can revoke one without
-touching the others. To make one:
-
-1. Open [GitHub → Settings → Developer settings → Fine-grained tokens → Generate new token](https://github.com/settings/personal-access-tokens/new).
-2. **Token name:** what it's for, such as "photo-drop phone" or "photo-drop work laptop".
-3. **Repository access:** choose **Only select repositories**, then pick `photo-drop-inbox`.
-4. **Permissions → Repository permissions → Contents:** **Read and write** for a phone,
-   **Read-only** for a computer.
-5. Click **Generate token** and copy it. GitHub shows it only once.
-
-Paste a token only into the file or app field it's for, never into a Claude conversation.
-
-Only want **Share** to the Claude app? Just install the app (step 2.1).
+  `gh auth login`) and `git`. On Windows, run step 1's commands in Git Bash.
 
 ### 1. Set up a computer
 
-1. **Create the inbox.** This creates a new **private repository in your GitHub account**,
-   `photo-drop-inbox`, with a GitHub Actions workflow that deletes old photos every 6
-   hours (about 120 of your account's Actions minutes a month):
+1. **Create the inbox,** a new private repository in your GitHub account named
+   `photo-drop-inbox`, with the workflow that deletes old photos:
 
    ```bash
    git clone https://github.com/yahya-tamur/photo-drop
@@ -63,15 +45,21 @@ Only want **Share** to the Claude app? Just install the app (step 2.1).
    inbox/setup.sh
    ```
 
-   It also creates the folder `~/.config/photo-drop/` (on Windows,
+   This also creates the folder `~/.config/photo-drop/` (on Windows,
    `C:\Users\<you>\.config\photo-drop\`) with the inbox's details in `config.json`.
 
-2. **Make a read-only access token** and paste it into a new file named `token` in that
-   folder. On Linux and macOS, make it readable only by you:
+2. **Make a read-only access token** for this computer. Each phone and computer gets its own
+   token, so you can revoke one without touching the others.
+   1. Open [GitHub → Settings → Developer settings → Fine-grained tokens → Generate new token](https://github.com/settings/personal-access-tokens/new).
+   2. **Token name:** what it's for, such as "photo-drop work laptop".
+   3. **Expiration:** how long it works. When it expires, make a new one.
+   4. **Repository access:** **Only select repositories**, then pick `photo-drop-inbox`.
+   5. **Permissions → Repository permissions → Contents:** **Read-only**.
+   6. Click **Generate token** and copy it. GitHub shows it only once.
+   7. Paste it into a new file named `token` in `~/.config/photo-drop/`. On Linux and
+      macOS, make it readable only by you: `chmod 600 ~/.config/photo-drop/token`
 
-   ```bash
-   chmod 600 ~/.config/photo-drop/token
-   ```
+   Paste a token only into the file or app field it's for, never into a Claude conversation.
 
 3. **Install the plugin.** One install covers Claude Code and Cowork:
 
@@ -91,8 +79,9 @@ Only want **Share** to the Claude app? Just install the app (step 2.1).
    [latest release](https://github.com/yahya-tamur/photo-drop/releases/latest) and open it.
    Android asks you to allow installing apps from your browser or file manager; allow it
    for this install.
-2. **Make a read-and-write access token** for the phone.
-3. **Scan it in with a QR code**, on your computer:
+2. **Make a read-and-write access token** for the phone, as in step 1.2, but name it
+   "photo-drop phone" and set **Contents** to **Read and write**.
+3. **Scan it in with a QR code.** On your computer:
    1. Install a QR code drawer, once: `pip install segno` (on Windows:
       `py -m pip install segno`). On Linux or macOS, `qrencode` works too.
    2. Save the phone token in `~/.config/photo-drop/phone-token`.
@@ -113,9 +102,9 @@ Only want **Share** to the Claude app? Just install the app (step 2.1).
 
 1. **The plugin installs itself,** because it's tied to your Claude account. If Claude
    doesn't show it, restart Claude.
-2. **Create the config file.** Make the folder `~/.config/photo-drop/` (on Windows, create
-   `C:\Users\<you>\.config\photo-drop\` yourself). In it, create `config.json` with these
-   contents, replacing `your-username` with your GitHub username:
+2. **Copy `config.json`** from the first computer into `~/.config/photo-drop/` (on Windows,
+   create `C:\Users\<you>\.config\photo-drop\` yourself), or create it there with these
+   contents, using your GitHub username:
 
    ```json
    {
@@ -124,12 +113,10 @@ Only want **Share** to the Claude app? Just install the app (step 2.1).
    }
    ```
 
-   It should match the `config.json` from step 1.1. (If Notepad saves it as
-   `config.json.txt`, that works too.)
+3. **Make a new read-only access token** for this computer and save it as `token` in the
+   same folder, as in step 1.2.
 
-3. **Make a new read-only access token** and paste it into a new file named `token` in the
-   same folder (`token.txt` works too). On Linux and macOS, run
-   `chmod 600 ~/.config/photo-drop/token` so only you can read it.
+(If Notepad saves a file as `config.json.txt` or `token.txt`, that works too.)
 
 ## Usage
 
@@ -150,9 +137,8 @@ Only want **Share** to the Claude app? Just install the app (step 2.1).
 - **"Inbox not found":** check the repository name in the app's settings.
 - **Claude says photo-drop is not configured:** the computer is missing `config.json` or
   `token` in its photo-drop folder (steps 1 and 3).
-- **Replaced a computer's token, but Claude still uses the old one:** the plugin reads
-  `config.json` and `token` once, when Claude first uses it. Restart Claude after changing
-  them.
+- **Claude still uses an old token or config:** the plugin reads them once, when Claude
+  first uses it. Restart Claude after changing them.
 - **Claude doesn't list the photo-drop tools:** make sure the plugin is installed and
   enabled, then restart Claude.
 

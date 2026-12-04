@@ -1,0 +1,7 @@
+# Keep Unix line endings on scripts and workflows, even when Git for Windows converts
+# other files to CRLF: Bash can't run CRLF scripts, and setup.sh compares cleanup.yml
+# byte for byte with the copy in the inbox repo.
+*.sh     text eol=lf
+*.yml    text eol=lf
+*.py     text eol=lf
+gradlew  text eol=lf

@@ -33,17 +33,14 @@ Claude Code / Cowork ── photo-drop plugin ────┘ (read-only token)
 | `android/` | The Android app (Kotlin, Jetpack Compose, CameraX) |
 | `mock-phone/phone.py` | Stand-in for the Android app (needs Pillow) |
 
-## Setup
+## Configuration
 
-See the [README](README.md). `inbox/setup.sh` creates the inbox and writes
-`~/.config/photo-drop/config.json`. Each computer then needs that file plus a read-only
-token in `~/.config/photo-drop/token`. The server reads them from `$XDG_CONFIG_HOME/photo-drop/`
-if that is set, and can also take `PHOTO_DROP_CONFIG` and `PHOTO_DROP_TOKEN` from the environment.
+Each computer needs `config.json` and a read-only `token` in `~/.config/photo-drop/` (see the
+[README](README.md)); `token.txt` and `config.json.txt` are accepted too. The plugin uses
+`$XDG_CONFIG_HOME/photo-drop/` if that is set. The environment variables `PHOTO_DROP_CONFIG`
+(path to the config file) and `PHOTO_DROP_TOKEN` (the token itself) override the files.
 
 ## Plugin tools
-
-Ask Claude things like "look at the two recent photos", or "I'm about to take a photo,
-wait for it". Tools:
 
 - `get_recent_photos(count, wait_seconds, newer_than_minutes)` returns the newest photos as
   images, oldest first. With `wait_seconds`, it waits for uploads in progress.
@@ -113,7 +110,8 @@ mock-phone/phone.py capture              # fake camera photo with fake GPS/camer
 mock-phone/phone.py capture --delay 15   # imitate a slow upload
 mock-phone/phone.py upload IMG.jpg ...   # strip and upload real images
 mock-phone/phone.py strip IMG.jpg -o out.jpg
-mock-phone/phone.py list | clear
+mock-phone/phone.py list                 # list the inbox
+mock-phone/phone.py clear                # delete everything in the inbox
 ```
 
 Add `--gh-token` to use your `gh` login instead of the phone token (quick testing only).
