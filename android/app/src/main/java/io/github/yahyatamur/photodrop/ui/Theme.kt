@@ -17,6 +17,7 @@ object Palette {
     val BadgeGray = Color(0xFF2A2D33)
     val CloseGray = Color(0xFF3A3D44)
     val Error = Color(0xFFFF8A80)
+    val Delete = Color(0xFFE5484D)
 }
 
 @Composable

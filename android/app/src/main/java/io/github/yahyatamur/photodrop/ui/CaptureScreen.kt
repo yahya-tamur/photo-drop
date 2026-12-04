@@ -4,6 +4,31 @@ import androidx.compose.ui.text.style.LineHeightStyle
 import androidx.compose.ui.text.PlatformTextStyle
 import androidx.compose.ui.text.TextStyle
 import android.Manifest
+import android.graphics.BitmapFactory
+import androidx.activity.compose.BackHandler
+import androidx.compose.foundation.Canvas
+import androidx.compose.foundation.ExperimentalFoundationApi
+import androidx.compose.foundation.clickable
+import androidx.compose.foundation.combinedClickable
+import androidx.compose.foundation.gestures.detectTapGestures
+import androidx.compose.foundation.gestures.detectTransformGestures
+import androidx.compose.foundation.layout.BoxWithConstraints
+import androidx.compose.material3.AlertDialog
+import androidx.compose.material3.TextButton
+import androidx.compose.runtime.mutableFloatStateOf
+import androidx.compose.runtime.produceState
+import androidx.compose.ui.draw.scale
+import androidx.compose.ui.geometry.Offset
+import androidx.compose.ui.graphics.ImageBitmap
+import androidx.compose.ui.graphics.StrokeCap
+import androidx.compose.ui.graphics.asImageBitmap
+import androidx.compose.ui.graphics.graphicsLayer
+import androidx.compose.ui.input.pointer.pointerInput
+import androidx.compose.ui.platform.LocalDensity
+import androidx.lifecycle.Lifecycle
+import androidx.lifecycle.compose.LifecycleEventEffect
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.withContext
 import android.content.ActivityNotFoundException
 import android.content.pm.PackageManager
 import androidx.activity.compose.rememberLauncherForActivityResult
@@ -81,6 +106,13 @@ import kotlinx.coroutines.launch
 fun CaptureScreen(vm: PhotoDropViewModel) {
     val context = LocalContext.current
     var showSettings by rememberSaveable { mutableStateOf(false) }
+    var confirmDelete by remember { mutableStateOf<List<String>?>(null) }
+
+    LifecycleEventEffect(Lifecycle.Event.ON_RESUME) { vm.onResume() }
+    // Back leaves delete mode first, then review.
+    BackHandler(enabled = vm.deleting || vm.reviewId != null) {
+        if (vm.deleting) vm.clearMarks() else vm.review(null)
+    }
 
     val pickFiles = rememberLauncherForActivityResult(ActivityResultContracts.OpenMultipleDocuments()) { uris ->
         if (uris.isNotEmpty()) vm.addUris(uris)
@@ -101,9 +133,13 @@ fun CaptureScreen(vm: PhotoDropViewModel) {
 
         PhotoStrip(
             photos = vm.photos,
-            onRemove = vm::remove,
-            onClearSent = vm::clearSent,
+            reviewId = vm.reviewId,
+            marks = vm.deleteMarks,
+            onTap = { id -> if (vm.deleting) vm.toggleMark(id) else vm.review(id) },
+            onLongPress = vm::toggleMark,
+            onAskDelete = { id -> confirmDelete = listOf(id) },
             onAdd = { pickFiles.launch(arrayOf("image/*")) },
+            onDeleteMarked = { confirmDelete = vm.deleteMarks.toList() },
             modifier = Modifier.padding(top = 10.dp),
         )
 
@@ -123,6 +159,7 @@ fun CaptureScreen(vm: PhotoDropViewModel) {
                 try {
                     context.startActivity(intent)
                 } catch (e: ActivityNotFoundException) {
+                    vm.shareFailed()
                     vm.showStatus("No app to share with")
                 }
             }
@@ -137,6 +174,26 @@ fun CaptureScreen(vm: PhotoDropViewModel) {
 
     if (showSettings) {
         SettingsDialog(store = vm.settingsStore, onDismiss = { showSettings = false })
+    }
+
+    confirmDelete?.let { ids ->
+        AlertDialog(
+            onDismissRequest = { confirmDelete = null },
+            title = { Text(if (ids.size == 1) "Delete image?" else "Delete ${ids.size} images?") },
+            confirmButton = {
+                TextButton(onClick = { vm.delete(ids); confirmDelete = null }) { Text("Delete") }
+            },
+            dismissButton = { TextButton(onClick = { confirmDelete = null }) { Text("Cancel") } },
+        )
+    }
+
+    vm.keepPrompt?.let { prompt ->
+        AlertDialog(
+            onDismissRequest = { vm.answerKeepPrompt(keep = true) },
+            title = { Text(if (prompt.uploaded) "Upload complete. Keep images?" else "Keep images?") },
+            confirmButton = { TextButton(onClick = { vm.answerKeepPrompt(keep = true) }) { Text("Keep") } },
+            dismissButton = { TextButton(onClick = { vm.answerKeepPrompt(keep = false) }) { Text("Delete") } },
+        )
     }
 }
 
@@ -204,6 +261,17 @@ private fun CameraArea(vm: PhotoDropViewModel, onOpenSettings: () -> Unit, modif
 
         if (flashing) Box(Modifier.fillMaxSize().background(Color.White.copy(alpha = 0.75f)))
 
+        val reviewed = vm.photos.firstOrNull { it.id == vm.reviewId }
+        if (reviewed != null) ReviewImage(reviewed, Modifier.fillMaxSize())
+
+        if (reviewed != null || vm.deleting) {
+            RoundIconButton(
+                icon = R.drawable.ic_arrow_back, description = "Back", size = 44,
+                modifier = Modifier.align(Alignment.TopStart).statusBarsPadding().padding(12.dp),
+                onClick = { if (vm.deleting) vm.clearMarks() else vm.review(null) },
+            )
+        }
+
         // Settings: top right, out of the way.
         RoundIconButton(
             icon = R.drawable.ic_settings, description = "Inbox settings", size = 44,
@@ -230,7 +298,7 @@ private fun CameraArea(vm: PhotoDropViewModel, onOpenSettings: () -> Unit, modif
             }
         }
 
-        Row(
+        if (reviewed == null) Row(
             Modifier
                 .align(Alignment.BottomCenter)
                 .fillMaxWidth()
@@ -280,12 +348,83 @@ private fun CameraArea(vm: PhotoDropViewModel, onOpenSettings: () -> Unit, modif
     }
 }
 
+/** The full photo in place of the camera: pinch to zoom, drag to pan, double-tap to zoom in or out. */
+@Composable
+private fun ReviewImage(photo: PhotoItem, modifier: Modifier) {
+    val ready = photo.state != PhotoState.Processing
+    val bitmap by produceState<ImageBitmap?>(null, photo.id, ready) {
+        value = if (!ready) null else withContext(Dispatchers.IO) {
+            runCatching { BitmapFactory.decodeFile(photo.file.path)?.asImageBitmap() }.getOrNull()
+        }
+    }
+    var scale by remember(photo.id) { mutableFloatStateOf(1f) }
+    var offset by remember(photo.id) { mutableStateOf(Offset.Zero) }
+
+    BoxWithConstraints(modifier.background(Palette.Ground), contentAlignment = Alignment.Center) {
+        val density = LocalDensity.current
+        val boxW = with(density) { maxWidth.toPx() }
+        val boxH = with(density) { maxHeight.toPx() }
+        val image = bitmap
+        if (image == null) {
+            CircularProgressIndicator(Modifier.size(28.dp), color = Palette.Text, strokeWidth = 2.5.dp)
+            return@BoxWithConstraints
+        }
+        // Size of the image when fitted, before zooming; panning stops at its edges.
+        val fit = minOf(boxW / image.width, boxH / image.height)
+        val fitW = image.width * fit
+        val fitH = image.height * fit
+        fun clamp(o: Offset, s: Float) = Offset(
+            o.x.coerceIn(-maxOf(0f, (fitW * s - boxW) / 2), maxOf(0f, (fitW * s - boxW) / 2)),
+            o.y.coerceIn(-maxOf(0f, (fitH * s - boxH) / 2), maxOf(0f, (fitH * s - boxH) / 2)),
+        )
+        Image(
+            image, "Photo under review",
+            contentScale = ContentScale.Fit,
+            modifier = Modifier
+                .fillMaxSize()
+                .pointerInput(photo.id) {
+                    detectTapGestures(onDoubleTap = { tap ->
+                        if (scale > 1f) {
+                            scale = 1f; offset = Offset.Zero
+                        } else {
+                            val c = tap - Offset(boxW / 2, boxH / 2)
+                            scale = 2.5f
+                            offset = clamp(c - c * 2.5f, 2.5f)
+                        }
+                    })
+                }
+                .pointerInput(photo.id) {
+                    detectTransformGestures { centroid, pan, zoom, _ ->
+                        val newScale = (scale * zoom).coerceIn(1f, 5f)
+                        // Keep the point under the fingers in place while zooming.
+                        val c = centroid - Offset(boxW / 2, boxH / 2)
+                        offset = clamp(c - (c - offset) * (newScale / scale) + pan, newScale)
+                        scale = newScale
+                    }
+                }
+                .graphicsLayer {
+                    scaleX = scale; scaleY = scale
+                    translationX = offset.x; translationY = offset.y
+                },
+        )
+    }
+}
+
 @Composable
 private fun PhotoStrip(
-    photos: List<PhotoItem>, onRemove: (String) -> Unit, onClearSent: () -> Unit, onAdd: () -> Unit, modifier: Modifier,
+    photos: List<PhotoItem>,
+    reviewId: String?,
+    marks: List<String>,
+    onTap: (String) -> Unit,
+    onLongPress: (String) -> Unit,
+    onAskDelete: (String) -> Unit,
+    onAdd: () -> Unit,
+    onDeleteMarked: () -> Unit,
+    modifier: Modifier,
 ) {
     val listState = rememberLazyListState()
     LaunchedEffect(photos.size) { if (photos.isNotEmpty()) listState.animateScrollToItem(photos.size - 1) }
+    val deleting = marks.isNotEmpty()
 
     Row(
         modifier
@@ -302,28 +441,33 @@ private fun PhotoStrip(
                 verticalAlignment = Alignment.CenterVertically,
             ) {
                 items(photos, key = { it.id }) { p ->
+                    val marked = p.id in marks
                     Thumbnail(
                         photo = p,
                         number = photos.indexOf(p) + 1,
-                        isLast = p.id == photos.last().id,
-                        onRemove = { onRemove(p.id) },
+                        highlighted = if (reviewId != null) p.id == reviewId else p.id == photos.last().id,
+                        marked = marked,
+                        showRemove = reviewId != null && !deleting,
+                        onTap = { onTap(p.id) },
+                        onLongPress = { onLongPress(p.id) },
+                        onRemove = { onAskDelete(p.id) },
                     )
                 }
             }
         }
-        // Once everything has been sent, offer to clear the strip in one tap.
-        if (photos.isNotEmpty() && photos.all { it.state == PhotoState.Sent }) {
-            Spacer(Modifier.width(10.dp))
+        Spacer(Modifier.width(10.dp))
+        if (deleting) {
             RoundIconButton(
-                icon = R.drawable.ic_trash, description = "Remove sent photos", size = 56,
-                background = Palette.Raised, onClick = onClearSent,
+                icon = R.drawable.ic_trash,
+                description = if (marks.size == 1) "Delete 1 photo" else "Delete ${marks.size} photos",
+                size = 56, background = Palette.Delete, onClick = onDeleteMarked,
+            )
+        } else {
+            RoundIconButton(
+                icon = R.drawable.ic_plus, description = "Add photos from files", size = 56,
+                background = Palette.Raised, onClick = onAdd,
             )
         }
-        Spacer(Modifier.width(10.dp))
-        RoundIconButton(
-            icon = R.drawable.ic_plus, description = "Add photos from files", size = 56,
-            background = Palette.Raised, onClick = onAdd,
-        )
     }
 }
 
@@ -334,19 +478,34 @@ private val BadgeTextStyle = TextStyle(
     lineHeightStyle = LineHeightStyle(LineHeightStyle.Alignment.Center, LineHeightStyle.Trim.Both),
 )
 
+@OptIn(ExperimentalFoundationApi::class)
 @Composable
-private fun Thumbnail(photo: PhotoItem, number: Int, isLast: Boolean, onRemove: () -> Unit) {
-    // 54×72 tile with room around it for the remove button (top right) and the badge (bottom).
-    Box(Modifier.size(width = 66.dp, height = 92.dp)) {
+private fun Thumbnail(
+    photo: PhotoItem, number: Int, highlighted: Boolean, marked: Boolean, showRemove: Boolean,
+    onTap: () -> Unit, onLongPress: () -> Unit, onRemove: () -> Unit,
+) {
+    val tileScale by animateFloatAsState(if (marked) 0.8f else 1f, tween(150), label = "mark")
+    // 54×72 tile with room around it for the x badge (top right) and the number badge (bottom).
+    Box(
+        Modifier
+            .size(width = 66.dp, height = 92.dp)
+            .combinedClickable(
+                onClickLabel = null,
+                onLongClickLabel = "Mark for deletion",
+                onClick = onTap,
+                onLongClick = onLongPress,
+            )
+            .semantics { contentDescription = if (marked) "Photo $number, marked for deletion" else "Photo $number" },
+    ) {
         val shape = RoundedCornerShape(10.dp)
         Box(
             Modifier
                 .align(Alignment.Center)
                 .size(width = 54.dp, height = 72.dp)
+                .scale(tileScale)
                 .clip(shape)
                 .background(Palette.Raised)
-                .then(if (isLast) Modifier.border(BorderStroke(2.dp, Palette.Accent), shape) else Modifier)
-                .semantics { contentDescription = "Photo $number" },
+                .then(if (highlighted) Modifier.border(BorderStroke(2.dp, Palette.Accent), shape) else Modifier),
         ) {
             photo.thumb?.let { Image(it, null, Modifier.fillMaxSize(), contentScale = ContentScale.Crop) }
             if (photo.state == PhotoState.Processing || photo.state == PhotoState.Uploading) {
@@ -356,41 +515,67 @@ private fun Thumbnail(photo: PhotoItem, number: Int, isLast: Boolean, onRemove: 
             }
         }
 
-        val sent = photo.state == PhotoState.Sent
-        val failed = photo.state == PhotoState.Failed
-        Box(
-            Modifier
-                .align(Alignment.BottomCenter)
-                .offset(y = (-2).dp)
-                .height(20.dp)
-                .width(if (number > 9) 28.dp else 22.dp)
-                .clip(CircleShape)
-                .background(Palette.Ground)
-                .padding(2.dp)
-                .clip(CircleShape)
-                .background(
-                    when {
-                        failed -> Palette.Error
-                        sent || isLast -> Palette.Accent
-                        else -> Palette.BadgeGray
-                    }
-                ),
-            contentAlignment = Alignment.Center,
-        ) {
-            Text(
-                when { sent -> "✓"; failed -> "!"; else -> "$number" },
-                color = if (sent || isLast || failed) Palette.Ground else Palette.Text,
-                fontSize = 11.sp, fontWeight = FontWeight.SemiBold,
-                style = BadgeTextStyle,
-            )
+        if (!marked) {
+            val sent = photo.state == PhotoState.Sent
+            val failed = photo.state == PhotoState.Failed
+            Box(
+                Modifier
+                    .align(Alignment.BottomCenter)
+                    .offset(y = (-2).dp)
+                    .height(20.dp)
+                    .width(if (number > 9) 28.dp else 22.dp)
+                    .clip(CircleShape)
+                    .background(Palette.Ground)
+                    .padding(2.dp)
+                    .clip(CircleShape)
+                    .background(
+                        when {
+                            failed -> Palette.Error
+                            sent || highlighted -> Palette.Accent
+                            else -> Palette.BadgeGray
+                        }
+                    ),
+                contentAlignment = Alignment.Center,
+            ) {
+                Text(
+                    when { sent -> "✓"; failed -> "!"; else -> "$number" },
+                    color = if (sent || highlighted || failed) Palette.Ground else Palette.Text,
+                    fontSize = 11.sp, fontWeight = FontWeight.SemiBold,
+                    style = BadgeTextStyle,
+                )
+            }
         }
 
-        RoundIconButton(
-            icon = R.drawable.ic_close, description = "Remove photo $number", size = 24, iconSize = 11,
-            background = Palette.CloseGray, ring = true,
-            modifier = Modifier.align(Alignment.TopEnd).offset(x = 0.dp, y = 2.dp),
-            onClick = onRemove,
-        )
+        val badge = Modifier.align(Alignment.TopEnd).offset(y = 2.dp)
+        if (marked) {
+            XBadge(fill = Palette.Delete, modifier = badge)
+        } else if (showRemove) {
+            XBadge(fill = Palette.CloseGray, modifier = badge, description = "Delete photo $number", onClick = onRemove)
+        }
+    }
+}
+
+/**
+ * A circle with a dark ring and an x drawn as two strokes crossing at the exact centre.
+ * The strokes are 10% of the circle's diameter thick and span 40% of it.
+ */
+@Composable
+private fun XBadge(fill: Color, modifier: Modifier = Modifier, description: String? = null, onClick: (() -> Unit)? = null) {
+    Canvas(
+        modifier
+            .size(24.dp)
+            .then(if (onClick != null) Modifier.clip(CircleShape).clickable(onClick = onClick) else Modifier)
+            .then(if (description != null) Modifier.semantics { contentDescription = description } else Modifier),
+    ) {
+        val outer = size.minDimension / 2
+        drawCircle(Palette.Ground, outer)
+        val radius = outer - 2.dp.toPx()
+        drawCircle(fill, radius)
+        val d = radius * 2
+        val half = d * 0.2f
+        val stroke = d * 0.1f
+        drawLine(Palette.Text, center + Offset(-half, -half), center + Offset(half, half), stroke, StrokeCap.Round)
+        drawLine(Palette.Text, center + Offset(half, -half), center + Offset(-half, half), stroke, StrokeCap.Round)
     }
 }
 

@@ -57,8 +57,13 @@ One screen:
   share images into the app from other apps.
 - **Share** hands the stripped photos to the Claude app, or to the share sheet if the Claude
   app isn't installed.
-- **Send** uploads them to the inbox for Claude Code and Cowork. Once every photo in the
-  strip is sent, a trash button appears that clears the strip.
+- **Send** uploads them to the inbox for Claude Code and Cowork.
+- After a successful Send, and when you come back from Share, the app asks whether to keep
+  the photos or delete them.
+- Tapping a thumbnail shows that photo in place of the camera (pinch or double-tap to zoom);
+  its x badges delete single photos. Back returns to the camera.
+- Long-pressing a thumbnail marks photos for deletion: **+** turns into a delete button.
+  Back, or unmarking the last photo, leaves this mode.
 - The gear opens the settings (repository, token), filled in by scanning the QR code.
 
 Every photo is stripped when it's added (see *Stripping* below). Copies are kept only in the

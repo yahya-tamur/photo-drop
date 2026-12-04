@@ -124,11 +124,12 @@ Only want **Share** to the Claude app? Just install the app (step 2.1).
 
 - Take photos, or tap **+** to add pictures from your files. You can also share images into
   Photo Drop from other apps.
-- Tap **x** on a photo to remove it.
+- Tap a photo to see it full size, and tap its **x** to delete it. Press and hold photos to
+  delete several at once.
 - **Share** opens the Claude app with the photos attached. **Send** uploads them; then ask
   Claude Code or Cowork something like "look at the photo I just sent" or "I'm about to
   send two photos, wait for them".
-- Once every photo is sent, the trash button deletes them from the app.
+- After sending or sharing, the app asks whether to keep the photos.
 
 ## Troubleshooting
 
