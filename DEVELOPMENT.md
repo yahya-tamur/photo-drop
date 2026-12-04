@@ -6,15 +6,16 @@ Technical notes for working on photo-drop. To set it up and use it, see the
 ```
 phone app ── strip + downscale ──▶ private repo <you>/photo-drop-inbox
                                      release "inbox" → photos as release assets
-                                     daily Action deletes assets older than 24 h
+                                     Action every 6 h deletes assets older than 6 h
                                               ▲
 Claude Code / Cowork ── photo-drop plugin ────┘ (read-only token)
 ```
 
 - **Photos never enter git history.** They're release assets, and deleting an asset removes
   it.
-- **Retention:** photos stay 24–48 hours, because the daily cleanup deletes everything older
-  than 24 h. That uses about 30 Actions minutes a month.
+- **Retention:** photos stay 6–12 hours, because the cleanup runs every 6 hours and deletes
+  everything older than 6 h. That uses about 120 Actions minutes a month of the user's own
+  GitHub account. Both values are set at the top of `inbox/cleanup.yml`.
 - **Tokens:** the phone and the computers each use a fine-grained token that can reach only
   the inbox repo.
 - **Claude phone app / claude.ai:** these don't use the inbox. The Android app shares the
@@ -28,7 +29,7 @@ Claude Code / Cowork ── photo-drop plugin ────┘ (read-only token)
 | `plugins/image-test/` | Diagnostic plugin: checks that tool images reach Claude |
 | `inbox/setup.sh` | Creates the private inbox repo, its cleanup workflow and release |
 | `inbox/phone-qr.py` | Shows the phone's settings (repo, tag, phone token) as a QR code for the app |
-| `inbox/cleanup.yml` | The daily cleanup workflow (installed into the inbox repo by `setup.sh`) |
+| `inbox/cleanup.yml` | The cleanup workflow (installed into the inbox repo by `setup.sh`) |
 | `android/` | The Android app (Kotlin, Jetpack Compose, CameraX) |
 | `mock-phone/phone.py` | Stand-in for the Android app (needs Pillow) |
 

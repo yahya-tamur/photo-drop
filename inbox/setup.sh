@@ -26,7 +26,7 @@ if gh repo view "$repo" >/dev/null 2>&1; then
     || { echo "✘ $repo is not private. Refusing to continue." >&2; exit 1; }
 else
   gh repo create "$repo" --private --add-readme \
-    --description "Private photo inbox for photo-drop. Photos are release assets, deleted after 1-2 days." >/dev/null
+    --description "Private photo inbox for photo-drop. Photos are release assets, deleted after 6-12 hours." >/dev/null
   echo "✔ created private repo $repo"
 fi
 
@@ -50,7 +50,7 @@ if gh release view "$tag" --repo "$repo" >/dev/null 2>&1; then
   echo "✔ release '$tag' exists"
 else
   gh release create "$tag" --repo "$repo" --title "Photo inbox" \
-    --notes "Photos uploaded from the phone. Each asset is deleted 24-48 hours after upload." >/dev/null
+    --notes "Photos uploaded from the phone. Each asset is deleted 6-12 hours after upload." >/dev/null
   echo "✔ created release '$tag'"
 fi
 release_id=$(gh api "repos/$repo/releases/tags/$tag" --jq .id)

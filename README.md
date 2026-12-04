@@ -10,8 +10,18 @@ Before a photo leaves the app, Photo Drop removes its metadata: location, camera
 and everything else stored in the file. Only the pixels go to Claude, downscaled to 1600 px.
 
 Photos sent to your computers are kept in a private GitHub repository of your own and
-deleted automatically after one to two days. Copies already in a Claude conversation stay
-there. There is no server to run.
+deleted automatically 6 to 12 hours after upload. Copies already in a Claude conversation
+stay there. There is no server to run.
+
+> [!IMPORTANT]
+> **This uses GitHub Actions minutes from your own GitHub account.** The automatic
+> deletion is a GitHub Actions workflow in your private inbox repository. By default it
+> runs every 6 hours, which uses about **120 Actions minutes a month** (each run takes a
+> few seconds but GitHub bills at least one minute per run). GitHub Free includes 2,000
+> minutes a month for private repositories, shared by all your private repos; beyond your
+> plan's allowance, GitHub charges for minutes or stops running workflows, depending on
+> your spending limit. To run it less often, see
+> [Changing how long photos are kept](#changing-how-long-photos-are-kept).
 
 ## Setup
 
@@ -44,7 +54,8 @@ Only want **Share** to the Claude app? Just install the app (step 2.1).
 ### 1. Set up a computer
 
 1. **Create the inbox.** This creates a new **private repository in your GitHub account**,
-   `photo-drop-inbox`, with a GitHub Actions workflow that deletes old photos once a day:
+   `photo-drop-inbox`, with a GitHub Actions workflow that deletes old photos every 6
+   hours (about 120 of your account's Actions minutes a month):
 
    ```bash
    git clone https://github.com/yahya-tamur/photo-drop
@@ -144,6 +155,25 @@ Only want **Share** to the Claude app? Just install the app (step 2.1).
   them.
 - **Claude doesn't list the photo-drop tools:** make sure the plugin is installed and
   enabled, then restart Claude.
+
+## Changing how long photos are kept
+
+Two settings at the top of [`inbox/cleanup.yml`](inbox/cleanup.yml) control the cleanup:
+
+- **`cron`:** how often it runs. Default `"41 */6 * * *"`, every 6 hours.
+- **`MAX_AGE_HOURS`:** how old a photo must be before it's deleted. Default `6`.
+
+A photo is kept for at least `MAX_AGE_HOURS`, and at most that plus the time between runs.
+Each run costs about one Actions minute:
+
+| Runs | `cron` | Actions minutes a month |
+|---|---|---|
+| Every hour | `"41 * * * *"` | ~720 |
+| Every 6 hours (default) | `"41 */6 * * *"` | ~120 |
+| Every 12 hours | `"41 */12 * * *"` | ~60 |
+| Once a day | `"41 9 * * *"` | ~30 |
+
+After editing the file, run `inbox/setup.sh` again to install it in your inbox repository.
 
 ## More
 

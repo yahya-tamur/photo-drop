@@ -257,7 +257,7 @@ def tool_get_photo(gh, args):
     for a in photos:
         if a["name"] == name:
             return image_blocks(gh, [a])
-    raise ValueError(f"No photo named {name!r} in the inbox (photos are deleted after 1-2 days).")
+    raise ValueError(f"No photo named {name!r} in the inbox (photos are deleted 6-12 hours after upload).")
 
 
 def clamp_int(v, lo, hi):

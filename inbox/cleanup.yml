@@ -1,18 +1,37 @@
 # Installed into the private inbox repo as .github/workflows/cleanup.yml by setup.sh.
 #
-# Runs once a day and deletes every release asset older than 24 hours, so a photo
-# stays available for 24-48 hours. One short run a day uses ~30 Actions minutes
-# a month (each run is billed as at least one minute).
+# Deletes every release asset older than MAX_AGE_HOURS, on the schedule below.
+#
+# ── Settings ────────────────────────────────────────────────────────────────────────
+# Two values control the cleanup:
+#   1. how often it runs: the `cron` line under `schedule:`
+#   2. how old a photo must be to be deleted: MAX_AGE_HOURS under `env:`
+# A photo is kept for between MAX_AGE_HOURS and MAX_AGE_HOURS + the time between runs.
+#
+# Cost: this runs on GitHub Actions in your account. Each run takes a few seconds but is
+# billed as at least one minute, so the cost is about one minute per run:
+#   every 6 hours (default)  "41 */6 * * *"   ~120 minutes a month
+#   every 12 hours           "41 */12 * * *"  ~60 minutes a month
+#   once a day               "41 9 * * *"     ~30 minutes a month
+#   every hour               "41 * * * *"     ~720 minutes a month
+# GitHub Free includes 2,000 minutes a month for private repositories, shared by all of
+# your account's private repos. After changing this file, run inbox/setup.sh again
+# to install it.
+# ────────────────────────────────────────────────────────────────────────────────────
 name: cleanup
 
 on:
   schedule:
-    - cron: "41 9 * * *"   # daily, 09:41 UTC (off the hour: scheduled runs on the hour are often delayed)
+    # Every 6 hours, at minute 41 (off the hour: scheduled runs on the hour are often delayed).
+    - cron: "41 */6 * * *"
   workflow_dispatch:
     inputs:
       max_age_hours:
-        description: "Delete assets older than this many hours"
-        default: "24"
+        description: "Delete assets older than this many hours (blank: MAX_AGE_HOURS)"
+        default: ""
+
+env:
+  MAX_AGE_HOURS: "6"
 
 permissions:
   contents: write
@@ -27,7 +46,7 @@ jobs:
           GH_TOKEN: ${{ github.token }}
           REPO: ${{ github.repository }}
           TAG: inbox
-          MAX_AGE_HOURS: ${{ inputs.max_age_hours || '24' }}
+          MAX_AGE_HOURS: ${{ inputs.max_age_hours || env.MAX_AGE_HOURS }}
         run: |
           set -euo pipefail
           cutoff=$(( $(date -u +%s) - MAX_AGE_HOURS * 3600 ))
