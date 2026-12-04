@@ -46,6 +46,11 @@ class SettingsStore(context: Context) {
         }.apply()
     }
 
+    /** Long edge photos are downscaled to, or null to keep them full size. */
+    var maxEdge: Int?
+        get() = prefs.getInt(KEY_MAX_EDGE, PhotoProcessor.DEFAULT_MAX_EDGE).takeIf { it > 0 }
+        set(value) = prefs.edit().putInt(KEY_MAX_EDGE, value ?: 0).apply()
+
     fun clearToken() = prefs.edit().remove(KEY_TOKEN).apply()
 
     private fun key(): SecretKey {
@@ -82,5 +87,6 @@ class SettingsStore(context: Context) {
         const val KEY_TOKEN = "token"
         const val KEY_API = "api_override"
         const val KEY_TAG = "tag"
+        const val KEY_MAX_EDGE = "max_edge"
     }
 }

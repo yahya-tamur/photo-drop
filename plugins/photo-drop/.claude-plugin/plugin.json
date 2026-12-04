@@ -1,6 +1,6 @@
 {
   "name": "photo-drop",
-  "version": "0.2.0",
+  "version": "0.3.0",
   "description": "Lets Claude read the most recent photos uploaded from your phone to your private photo-drop inbox, then deletes them there.",
   "author": { "name": "yahya-tamur" },
   "mcpServers": {

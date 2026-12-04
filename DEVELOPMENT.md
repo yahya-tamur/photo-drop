@@ -6,17 +6,16 @@ Technical notes for working on photo-drop. To set it up and use it, see the
 ```
 phone app ── strip + downscale ──▶ private repo <you>/photo-drop-inbox
                                      release "inbox" → photos as release assets
-                                     Action every 6 h deletes assets older than 6 h
                                               ▲
 Claude Code / Cowork ── photo-drop plugin ────┘ fetches, then deletes
 ```
 
 - **Photos never enter git history.** They're release assets, and deleting an asset removes
   it.
-- **Retention:** the plugin deletes photos as soon as it returns them to Claude. The cleanup
-  workflow removes the rest: it runs every 6 hours and deletes everything older than 6 h, so
-  6–12 hours, though GitHub's scheduler often runs it late or skips runs. That uses about 120 Actions minutes a month of the user's own
-  GitHub account. Both values are set at the top of `inbox/cleanup.yml`.
+- **Retention:** the plugin deletes photos as soon as it returns them to Claude. There is no
+  scheduled cleanup (no GitHub Actions, so no Actions minutes): a photo Claude never fetches
+  stays in the inbox, and in the app's strip, until it's deleted in the app. `create-inbox`
+  removes the cleanup workflow that older versions installed.
 - **Tokens:** the phone and the computers each use a fine-grained token with Contents: Read
   and write on the inbox repo only. With a read-only computer token the plugin still returns
   photos but can't delete them, and says so.
@@ -28,19 +27,25 @@ Claude Code / Cowork ── photo-drop plugin ────┘ fetches, then dele
 | Path | What |
 |---|---|
 | `plugins/photo-drop/` | Claude plugin: a local MCP server (`server.py`, Python standard library only) |
-| `plugins/image-test/` | Diagnostic plugin: checks that tool images reach Claude |
-| `inbox/setup.sh` | Creates the private inbox repo, its cleanup workflow and release |
-| `inbox/phone-qr.py` | Shows the phone's settings (repo, tag, phone token) as a QR code for the app |
-| `inbox/cleanup.yml` | The cleanup workflow (installed into the inbox repo by `setup.sh`) |
+| `plugins/photo-drop/skills/setup/` | The `/photo-drop:setup` skill: Claude walks the user through setup |
+| `plugins/photo-drop/setup_tool.py` | Setup helper the skill runs (also usable by hand): creates or picks the inbox, writes `config.json`, tests tokens without printing them, shows the phone's QR code |
 | `android/` | The Android app (Kotlin, Jetpack Compose, CameraX) |
 | `mock-phone/phone.py` | Stand-in for the Android app (needs Pillow) |
 
 ## Configuration
 
-Each computer needs `config.json` and a `token` in `~/.config/photo-drop/` (see the
-[README](README.md)); `token.txt` and `config.json.txt` are accepted too. The plugin uses
-`$XDG_CONFIG_HOME/photo-drop/` if that is set. The environment variables `PHOTO_DROP_CONFIG`
-(path to the config file) and `PHOTO_DROP_TOKEN` (the token itself) override the files.
+Each computer needs `config.json` and a `token` in the photo-drop folder:
+`~/.config/photo-drop/` (or `$XDG_CONFIG_HOME/photo-drop/`), on Windows
+`%APPDATA%\photo-drop\` (see the [README](README.md)). `token.txt` and `config.json.txt` are
+accepted too.
+
+When the plugin starts, it creates the folder with a placeholder `config.json`
+(`your-username/photo-drop-inbox`) and an empty `token` (mode 600) if they're missing. Until
+they're filled in, its tools say what to fill in. `setup_tool.py create-inbox` / `use-inbox`
+write the real `config.json` over the placeholder.
+
+The environment variables `PHOTO_DROP_CONFIG` (path to the config file) and
+`PHOTO_DROP_TOKEN` (the token itself) override the files.
 `PHOTO_DROP_API` points the plugin at a mock API (tests only).
 
 ## Plugin tools
@@ -64,10 +69,10 @@ One screen:
   a check mark and stay in the strip.
 - While the app is on screen it lists the inbox every 5 seconds (with `If-None-Match`, so an
   unchanged inbox costs no rate limit). Photos that left the inbox (Claude fetched them, or
-  the cleanup ran) leave the strip; inbox photos the app doesn't have (sent from elsewhere,
-  or before a restart) are downloaded and shown with a check mark.
-- When you come back from Share, the app asks whether to clear the shared photos that
-  weren't sent.
+  they were deleted elsewhere) leave the strip; inbox photos the app doesn't have (sent from
+  elsewhere, or before a restart) are downloaded and shown with a check mark.
+- Share hands over every photo in the strip. When you come back, the app asks whether to
+  clear them all; sent photos are deleted from the inbox too.
 - Tapping a thumbnail shows that photo in place of the camera, inside fixed margins, with
   the edges of the previous and next photos showing at the sides (tap one to go to it).
   Pinch or double-tap to zoom. Its x badges delete single photos. Back returns to the camera.
@@ -101,9 +106,9 @@ JAVA_HOME=/opt/android-studio/jbr ANDROID_HOME=~/Android/Sdk ./gradlew assembleR
 # → app/build/outputs/apk/release/app-release.apk
 ```
 
-**QR code format** (`inbox/phone-qr.py` → Settings → Scan QR code): compact JSON
+**QR code format** (`setup_tool.py qr` → Settings → Scan QR code): compact JSON
 `{"photo-drop":1,"repo":"owner/name","tag":"inbox","token":"…"}`, plus `"api"` when
-`PHOTO_DROP_API` is set (only debug builds use it). Scanning uses Google's code scanner from
+`PHOTO_DROP_API_FOR_PHONE` is set (only debug builds use it). Scanning uses Google's code scanner from
 Play services, so the app doesn't need its own camera permission for it.
 
 **Emulator testing without GitHub:** debug builds have an extra "API URL" setting.
@@ -141,17 +146,10 @@ The plugin treats markers younger than 10 minutes as "upload in progress".
 **Stripping** (the Android app must do the same):
 1. Decode the image.
 2. Apply the EXIF rotation to the pixels.
-3. Downscale to 1600 px on the long edge.
+3. Downscale to 1600 px on the long edge. In the app this is the **Downscale to** setting
+   (empty: keep full size); it applies to photos added after it changes. Photos are
+   processed one at a time, and the viewer decodes them at up to 4096 px.
 4. Copy the pixels into a fresh image.
 5. Save as JPEG at quality 85.
 
 Nothing from the original file (EXIF, GPS, XMP, ICC profile, thumbnail) survives.
-
-## Testing images in Claude (diagnostic)
-
-```bash
-claude plugin install image-test@photo-drop
-```
-
-Ask Claude to "call get_test_image and tell me the number and the four quadrant colors",
-then compare with the last line of `~/.cache/photo-drop-test/answers.log`.

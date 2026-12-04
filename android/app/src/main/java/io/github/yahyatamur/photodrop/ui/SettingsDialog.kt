@@ -29,7 +29,7 @@ import io.github.yahyatamur.photodrop.BuildConfig
 import io.github.yahyatamur.photodrop.SettingsStore
 import org.json.JSONObject
 
-/** What `inbox/phone-qr.py` puts in its QR code. */
+/** What `setup_tool.py qr` (in the plugin) puts in its QR code. */
 private data class QrSettings(val repo: String, val tag: String, val token: String, val api: String?)
 
 private fun parseQr(raw: String?): QrSettings? = runCatching {
@@ -62,11 +62,16 @@ fun SettingsDialog(store: SettingsStore, onDismiss: () -> Unit) {
     var api by remember { mutableStateOf(saved.apiOverride) }
     var scanNote by remember { mutableStateOf<String?>(null) }
     val hasToken = remember { store.hasToken }
-    val canSave = repo.trim().matches(Regex("[A-Za-z0-9_.-]+/[A-Za-z0-9_.-]+")) && (hasToken || token.isNotBlank())
+    var maxEdge by remember { mutableStateOf(store.maxEdge?.toString().orEmpty()) }
+    val maxEdgeValid = maxEdge.isBlank() || (maxEdge.trim().toIntOrNull() ?: 0) > 0
+    val inboxValid = repo.trim().matches(Regex("[A-Za-z0-9_.-]+/[A-Za-z0-9_.-]+")) && (hasToken || token.isNotBlank())
+    // Without an inbox (Share only), Save still keeps the photo size.
+    val noInbox = saved.repo.isBlank() && repo.isBlank() && token.isBlank()
+    val canSave = maxEdgeValid && (inboxValid || noInbox)
 
     AlertDialog(
         onDismissRequest = onDismiss,
-        title = { Text("Inbox") },
+        title = { Text("Settings") },
         text = {
             Column(verticalArrangement = Arrangement.spacedBy(12.dp)) {
                 OutlinedButton(
@@ -97,7 +102,16 @@ fun SettingsDialog(store: SettingsStore, onDismiss: () -> Unit) {
                     placeholder = { Text(if (hasToken) "Saved. Leave empty to keep" else "github_pat_…") },
                     singleLine = true,
                     visualTransformation = PasswordVisualTransformation(),
-                    keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Password, imeAction = ImeAction.Done),
+                    keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Password, imeAction = ImeAction.Next),
+                )
+                OutlinedTextField(
+                    value = maxEdge, onValueChange = { v -> maxEdge = v.filter { it.isDigit() }.take(5) },
+                    label = { Text("Downscale to (px)") },
+                    placeholder = { Text("Full size") },
+                    supportingText = { Text("Long edge of each photo. Empty: full size.") },
+                    isError = !maxEdgeValid,
+                    singleLine = true,
+                    keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Number, imeAction = ImeAction.Done),
                 )
                 if (BuildConfig.ALLOW_API_OVERRIDE) {
                     OutlinedTextField(
@@ -110,7 +124,11 @@ fun SettingsDialog(store: SettingsStore, onDismiss: () -> Unit) {
             }
         },
         confirmButton = {
-            TextButton(enabled = canSave, onClick = { store.save(repo, token, api, tag); onDismiss() }) { Text("Save") }
+            TextButton(enabled = canSave, onClick = {
+                if (inboxValid) store.save(repo, token, api, tag)
+                store.maxEdge = maxEdge.trim().toIntOrNull()?.takeIf { it > 0 }
+                onDismiss()
+            }) { Text("Save") }
         },
         dismissButton = { TextButton(onClick = onDismiss) { Text("Cancel") } },
     )

@@ -82,6 +82,9 @@ def make_handler(out_dir, token, read_only_token=None):
                 return
             if not self._authorized():
                 return
+            m = re.fullmatch(r"/repos/([^/]+/[^/]+)", path)
+            if m:
+                return self._send(200, {"full_name": m.group(1), "private": True})
             if re.fullmatch(r"/repos/[^/]+/[^/]+/releases/tags/[^/]+", path):
                 return self._send(200, {"id": RELEASE_ID, "tag_name": "inbox"})
             if re.fullmatch(rf"/repos/[^/]+/[^/]+/releases/{RELEASE_ID}/assets", path):

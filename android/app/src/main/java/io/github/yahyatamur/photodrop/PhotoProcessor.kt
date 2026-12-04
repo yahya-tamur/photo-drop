@@ -16,17 +16,18 @@ import kotlin.math.roundToInt
  * Turns a camera capture or a picked file into a clean JPEG.
  *
  * Steps: decode (at a reduced size when possible) → apply rotation to the pixels →
- * crop → downscale to MAX_EDGE on the long side → draw into a fresh bitmap → JPEG.
+ * crop → downscale to maxEdge on the long side (null: keep full size) → draw into a fresh
+ * bitmap → JPEG.
  * Bitmap.compress writes no EXIF/XMP/ICC/thumbnail, so nothing from the original file
  * (GPS, camera model, timestamps, …) survives.
  */
 object PhotoProcessor {
-    const val MAX_EDGE = 1600
+    const val DEFAULT_MAX_EDGE = 1600
     private const val QUALITY = 85
     private const val THUMB_EDGE = 220
 
     /** A JPEG straight from CameraX. [rotationDegrees] and [crop] come from the ImageProxy. */
-    fun fromCameraJpeg(jpeg: ByteArray, rotationDegrees: Int, crop: Rect?): ByteArray {
+    fun fromCameraJpeg(jpeg: ByteArray, rotationDegrees: Int, crop: Rect?, maxEdge: Int?): ByteArray {
         val bounds = BitmapFactory.Options().apply { inJustDecodeBounds = true }
         BitmapFactory.decodeByteArray(jpeg, 0, jpeg.size, bounds)
         val fullW = bounds.outWidth
@@ -35,8 +36,7 @@ object PhotoProcessor {
 
         val area = crop?.takeIf { !it.isEmpty && it.right <= fullW && it.bottom <= fullH }
             ?: Rect(0, 0, fullW, fullH)
-        var sample = 1
-        while (max(area.width(), area.height()) / (sample * 2) >= MAX_EDGE) sample *= 2
+        val sample = sampleSize(max(area.width(), area.height()), maxEdge)
 
         // BitmapFactory ignores EXIF orientation, so rotation is applied exactly once, below.
         val decoded = BitmapFactory.decodeByteArray(
@@ -51,7 +51,7 @@ object PhotoProcessor {
         val w = (area.width() * sx).roundToInt().coerceIn(1, decoded.width - x)
         val h = (area.height() * sy).roundToInt().coerceIn(1, decoded.height - y)
 
-        val scale = min(1f, MAX_EDGE.toFloat() / max(w, h))
+        val scale = scaleFor(max(w, h), maxEdge)
         val m = Matrix().apply {
             postScale(scale, scale)
             postRotate(rotationDegrees.toFloat())
@@ -62,21 +62,28 @@ object PhotoProcessor {
     }
 
     /** An image picked from files or shared into the app. ImageDecoder applies EXIF rotation itself. */
-    fun fromUri(resolver: ContentResolver, uri: Uri): ByteArray {
+    fun fromUri(resolver: ContentResolver, uri: Uri, maxEdge: Int?): ByteArray {
         val source = ImageDecoder.createSource(resolver, uri)
         val decoded = ImageDecoder.decodeBitmap(source) { decoder, info, _ ->
             decoder.allocator = ImageDecoder.ALLOCATOR_SOFTWARE
-            val long = max(info.size.width, info.size.height)
-            var sample = 1
-            while (long / (sample * 2) >= MAX_EDGE) sample *= 2
-            decoder.setTargetSampleSize(sample)
+            decoder.setTargetSampleSize(sampleSize(max(info.size.width, info.size.height), maxEdge))
         }
-        val scale = min(1f, MAX_EDGE.toFloat() / max(decoded.width, decoded.height))
+        val scale = scaleFor(max(decoded.width, decoded.height), maxEdge)
         val m = Matrix().apply { postScale(scale, scale) }
         val out = Bitmap.createBitmap(decoded, 0, 0, decoded.width, decoded.height, m, true)
         if (out !== decoded) decoded.recycle()
         return encode(out)
     }
+
+    /** The largest power-of-two decode reduction that still leaves at least [maxEdge] pixels. */
+    private fun sampleSize(longEdge: Int, maxEdge: Int?): Int {
+        var sample = 1
+        if (maxEdge != null) while (longEdge / (sample * 2) >= maxEdge) sample *= 2
+        return sample
+    }
+
+    private fun scaleFor(longEdge: Int, maxEdge: Int?) =
+        if (maxEdge == null) 1f else min(1f, maxEdge.toFloat() / longEdge)
 
     fun thumbnail(jpeg: ByteArray): Bitmap? {
         val bounds = BitmapFactory.Options().apply { inJustDecodeBounds = true }

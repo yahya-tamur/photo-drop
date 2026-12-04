@@ -5,11 +5,13 @@ Reads photos that the phone uploaded as assets of one GitHub release in a
 private "inbox" repository, returns them to Claude as image content, and then
 deletes them from the inbox.
 
-Configuration (see the repo README):
-  ~/.config/photo-drop/config.json   {"repo": "owner/photo-drop-inbox", "tag": "inbox"}
-  ~/.config/photo-drop/token         a fine-grained token with Contents: read and write on that repo
-  (On Windows that folder is C:\\Users\\<you>\\.config\\photo-drop. Notepad's
-  token.txt and config.json.txt are accepted too.)
+Configuration (see the repo README), in the photo-drop folder:
+  Linux, macOS: ~/.config/photo-drop (or $XDG_CONFIG_HOME/photo-drop)
+  Windows:      %APPDATA%\\photo-drop
+    config.json   {"repo": "owner/photo-drop-inbox", "tag": "inbox"}
+    token         a fine-grained token with Contents: read and write on that repo
+  The server creates the folder with placeholder files when it starts, so the user only
+  fills them in. Notepad's token.txt and config.json.txt are accepted too.
   PHOTO_DROP_TOKEN / PHOTO_DROP_CONFIG environment variables override the files.
 
 Upload protocol used by the phone:
@@ -29,7 +31,7 @@ import urllib.request
 from datetime import datetime, timezone
 
 SERVER_NAME = "photo-drop"
-SERVER_VERSION = "0.2.0"
+SERVER_VERSION = "0.3.0"
 DEFAULT_PROTOCOL = "2025-06-18"
 API = os.environ.get("PHOTO_DROP_API", "https://api.github.com").rstrip("/")  # override: tests only
 USER_AGENT = "photo-drop-mcp/" + SERVER_VERSION
@@ -49,9 +51,48 @@ class ConfigError(Exception):
     pass
 
 
+PLACEHOLDER_REPO = "your-username/photo-drop-inbox"
+
+
 def config_dir():
+    if os.name == "nt":
+        return os.path.join(os.environ.get("APPDATA") or os.path.expanduser("~\\AppData\\Roaming"), "photo-drop")
     base = os.environ.get("XDG_CONFIG_HOME") or os.path.expanduser("~/.config")
     return os.path.join(base, "photo-drop")
+
+
+def _has(folder, name):
+    return any(os.path.exists(os.path.join(folder, n)) for n in (name, name + ".txt"))
+
+
+def create_placeholders():
+    """Creates the config folder with a placeholder config.json and an empty token file,
+    so setting up means filling in two files. Never overwrites anything."""
+    if os.environ.get("PHOTO_DROP_CONFIG"):
+        return
+    folder = config_dir()
+    try:
+        os.makedirs(folder, mode=0o700, exist_ok=True)
+        if not _has(folder, "config.json"):
+            with open(os.path.join(folder, "config.json"), "x", encoding="utf-8") as f:
+                f.write(json.dumps({"repo": PLACEHOLDER_REPO, "tag": "inbox"}, indent=2) + "\n")
+        if not _has(folder, "token"):
+            os.close(os.open(os.path.join(folder, "token"), os.O_CREAT | os.O_EXCL | os.O_WRONLY, 0o600))
+    except OSError:
+        pass  # read-only home or similar: load_config explains what is missing
+
+
+def not_set_up(folder, repo=True, token=True):
+    steps = []
+    if repo:
+        steps.append('in config.json, replace "your-username" with your GitHub username')
+    if token:
+        steps.append("paste an access token into the file named token")
+    return ConfigError(
+        f"photo-drop isn't set up on this computer yet. Run /photo-drop:setup in Claude Code, "
+        f"or in {folder}: {' and '.join(steps)} (see the photo-drop README). "
+        "Don't paste the token into this conversation."
+    )
 
 
 def _existing(name):
@@ -63,6 +104,7 @@ def _existing(name):
 
 
 def load_config():
+    create_placeholders()
     path = os.environ.get("PHOTO_DROP_CONFIG") or _existing("config.json")
     try:
         # utf-8-sig: tolerate the byte-order mark some Windows editors write.
@@ -76,6 +118,11 @@ def load_config():
         )
     except json.JSONDecodeError as e:
         raise ConfigError(f"{path} is not valid JSON: {e}")
+    if cfg.get("repo") == PLACEHOLDER_REPO:
+        token_file = _existing("token")
+        has_token = bool(os.environ.get("PHOTO_DROP_TOKEN")) or (
+            os.path.exists(token_file) and os.path.getsize(token_file) > 0)
+        raise not_set_up(os.path.dirname(path), token=not has_token)
     if not isinstance(cfg.get("repo"), str) or "/" not in cfg["repo"]:
         raise ConfigError(f'{path} needs "repo": "<owner>/<name>".')
     cfg.setdefault("tag", "inbox")
@@ -91,7 +138,7 @@ def load_config():
                 f"No GitHub token: set PHOTO_DROP_TOKEN or put a token in {token_path}."
             )
     if not token:
-        raise ConfigError("The GitHub token is empty.")
+        raise not_set_up(os.path.dirname(token_path), repo=False)
     cfg["token"] = token
     return cfg
 
@@ -246,9 +293,10 @@ def delete_photos(gh, photos):
                 "the copy above is the only one now.")
     if isinstance(failed, GitHubError) and failed.code == 403:
         return ("Could not delete the photos from the inbox: this computer's token is read-only. "
-                "They will be removed by the scheduled cleanup. To have them deleted right away, "
+                "They stay there until deleted in the Photo Drop app. To have Claude delete them, "
                 "give the token Contents: Read and write (see the photo-drop README).")
-    return f"Could not delete the photos from the inbox ({failed}). The scheduled cleanup will remove them."
+    return (f"Could not delete the photos from the inbox ({failed}). "
+            "They stay there until fetched again or deleted in the Photo Drop app.")
 
 
 # ---------------------------------------------------------------- tools
@@ -385,6 +433,7 @@ def handle(msg):
 
 
 def main():
+    create_placeholders()
     for line in sys.stdin:
         line = line.strip()
         if not line:

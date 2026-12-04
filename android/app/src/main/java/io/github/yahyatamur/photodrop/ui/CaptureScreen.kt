@@ -296,7 +296,7 @@ private fun CameraArea(vm: PhotoDropViewModel, onOpenSettings: () -> Unit, modif
 
         // Settings: top right, out of the way.
         RoundIconButton(
-            icon = R.drawable.ic_settings, description = "Inbox settings", size = 44,
+            icon = R.drawable.ic_settings, description = "Settings", size = 44,
             modifier = Modifier.align(Alignment.TopEnd).statusBarsPadding().padding(12.dp),
             onClick = onOpenSettings,
         )
@@ -384,7 +384,15 @@ private fun photoBitmap(photo: PhotoItem?): ImageBitmap? {
     val ready = photo != null && photo.state != PhotoState.Processing
     val bitmap by produceState<ImageBitmap?>(null, photo?.id, ready) {
         value = if (!ready) null else withContext(Dispatchers.IO) {
-            runCatching { BitmapFactory.decodeFile(photo!!.file.path)?.asImageBitmap() }.getOrNull()
+            runCatching {
+                // Full-size photos are decoded at up to 4096 px on the long edge: enough to zoom.
+                val path = photo!!.file.path
+                val bounds = BitmapFactory.Options().apply { inJustDecodeBounds = true }
+                BitmapFactory.decodeFile(path, bounds)
+                var sample = 1
+                while (maxOf(bounds.outWidth, bounds.outHeight) / sample > 4096) sample *= 2
+                BitmapFactory.decodeFile(path, BitmapFactory.Options().apply { inSampleSize = sample })?.asImageBitmap()
+            }.getOrNull()
         }
     }
     return bitmap

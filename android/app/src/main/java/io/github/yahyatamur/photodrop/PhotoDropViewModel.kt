@@ -21,6 +21,8 @@ import kotlinx.coroutines.Job
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.isActive
 import kotlinx.coroutines.launch
+import kotlinx.coroutines.sync.Mutex
+import kotlinx.coroutines.sync.withLock
 import kotlinx.coroutines.withContext
 import java.io.File
 import java.util.UUID
@@ -45,7 +47,7 @@ data class PhotoItem(
     val inInbox get() = assetId != null
 }
 
-/** Asked when the user comes back from sharing: clear the shared photos that weren't sent, or keep them. */
+/** Asked when the user comes back from sharing: clear every shared photo (sent ones from the inbox too), or keep them. */
 data class KeepPrompt(val ids: List<String>)
 
 class PhotoDropViewModel(app: Application) : AndroidViewModel(app) {
@@ -58,6 +60,7 @@ class PhotoDropViewModel(app: Application) : AndroidViewModel(app) {
     var sending by mutableStateOf(false)
         private set
     private var statusJob: Job? = null
+    private val processing = Mutex()
 
     /** The photo shown in place of the camera, or null for the camera. */
     var reviewId by mutableStateOf<String?>(null)
@@ -90,24 +93,31 @@ class PhotoDropViewModel(app: Application) : AndroidViewModel(app) {
     val hasUnsentPhotos get() = photos.any { it.state == PhotoState.Ready || it.state == PhotoState.Failed }
 
     fun addCameraCapture(jpeg: ByteArray, rotationDegrees: Int, crop: Rect?) =
-        addPhoto { PhotoProcessor.fromCameraJpeg(jpeg, rotationDegrees, crop) }
+        addPhoto { maxEdge -> PhotoProcessor.fromCameraJpeg(jpeg, rotationDegrees, crop, maxEdge) }
 
     fun addUris(uris: List<Uri>) {
         val resolver = getApplication<Application>().contentResolver
-        uris.forEach { uri -> addPhoto { PhotoProcessor.fromUri(resolver, uri) } }
+        uris.forEach { uri -> addPhoto { maxEdge -> PhotoProcessor.fromUri(resolver, uri, maxEdge) } }
     }
 
-    private fun addPhoto(process: () -> ByteArray) {
+    private fun addPhoto(process: (maxEdge: Int?) -> ByteArray) {
         val id = UUID.randomUUID().toString()
         photos += PhotoItem(id, File(dir, "$id.jpg"))
+        val maxEdge = settingsStore.maxEdge
         viewModelScope.launch {
             try {
-                val thumb = withContext(Dispatchers.Default) {
-                    val jpeg = process()
-                    File(dir, "$id.jpg").writeBytes(jpeg)
-                    PhotoProcessor.thumbnail(jpeg)?.asImageBitmap()
+                // One photo at a time: a full-size photo takes a lot of memory while it's processed.
+                val thumb = processing.withLock {
+                    withContext(Dispatchers.Default) {
+                        val jpeg = process(maxEdge)
+                        File(dir, "$id.jpg").writeBytes(jpeg)
+                        PhotoProcessor.thumbnail(jpeg)?.asImageBitmap()
+                    }
                 }
                 update(id) { it.copy(thumb = thumb, state = PhotoState.Ready) }
+            } catch (e: OutOfMemoryError) {
+                photos.removeAll { it.id == id }
+                showStatus("That image is too large to keep at full size")
             } catch (e: Exception) {
                 photos.removeAll { it.id == id }
                 showStatus("Couldn't read that image")
@@ -181,7 +191,7 @@ class PhotoDropViewModel(app: Application) : AndroidViewModel(app) {
     fun onResume() {
         val ids = sharedIds ?: return
         sharedIds = null
-        val left = ids.filter { id -> photos.any { it.id == id && !it.inInbox } }
+        val left = ids.filter { id -> photos.any { it.id == id } }
         if (left.isNotEmpty()) keepPrompt = KeepPrompt(left)
     }
 
@@ -209,8 +219,8 @@ class PhotoDropViewModel(app: Application) : AndroidViewModel(app) {
 
     /**
      * Adds photos that are in the inbox but not in the app (sent from elsewhere, or before the
-     * app restarted) and removes photos that left the inbox (Claude fetched them, or the
-     * cleanup ran).
+     * app restarted) and removes photos that left the inbox (Claude fetched them, or they
+     * were deleted elsewhere).
      */
     private suspend fun syncInbox() {
         val c = client() ?: return

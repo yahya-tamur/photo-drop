@@ -7,13 +7,7 @@
       "name": "photo-drop",
       "source": "./plugins/photo-drop",
       "description": "Lets Claude read the most recent photos uploaded from your phone.",
-      "version": "0.2.0"
-    },
-    {
-      "name": "image-test",
-      "source": "./plugins/image-test",
-      "description": "Diagnostic: one MCP tool that returns a generated test image.",
-      "version": "0.1.0"
+      "version": "0.3.0"
     }
   ]
 }

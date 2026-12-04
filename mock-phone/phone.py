@@ -16,7 +16,7 @@ Usage:
 --delay S waits S seconds between the marker and the real upload, to imitate
 a slow mobile upload (Claude should see "upload in progress" meanwhile).
 
-Token: PHOTO_DROP_PHONE_TOKEN, else ~/.config/photo-drop/phone-token
+Token: PHOTO_DROP_PHONE_TOKEN, else phone-token in the photo-drop folder
 (a fine-grained token with Contents: read & write on the inbox repo only).
 --gh-token uses your `gh` login instead (broader access; for quick testing).
 Requires Pillow.
@@ -95,7 +95,9 @@ def fake_camera_photo():
 # ---------------------------------------------------------------- GitHub
 
 
-def config_dir():
+def config_dir():  # the same folder the plugin uses
+    if os.name == "nt":
+        return os.path.join(os.environ.get("APPDATA") or os.path.expanduser("~\\AppData\\Roaming"), "photo-drop")
     return os.path.join(os.environ.get("XDG_CONFIG_HOME") or os.path.expanduser("~/.config"), "photo-drop")
 
 
