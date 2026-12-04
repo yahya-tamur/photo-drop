@@ -14,6 +14,8 @@ import androidx.compose.foundation.gestures.detectTapGestures
 import androidx.compose.foundation.gestures.detectTransformGestures
 import androidx.compose.foundation.layout.BoxWithConstraints
 import androidx.compose.material3.AlertDialog
+import androidx.compose.material3.Button
+import androidx.compose.material3.ButtonDefaults
 import androidx.compose.material3.TextButton
 import androidx.compose.runtime.mutableFloatStateOf
 import androidx.compose.runtime.produceState
@@ -191,8 +193,14 @@ fun CaptureScreen(vm: PhotoDropViewModel) {
         AlertDialog(
             onDismissRequest = { vm.answerKeepPrompt(keep = true) },
             title = { Text(if (prompt.uploaded) "Upload complete. Keep images?" else "Keep images?") },
-            confirmButton = { TextButton(onClick = { vm.answerKeepPrompt(keep = true) }) { Text("Keep") } },
-            dismissButton = { TextButton(onClick = { vm.answerKeepPrompt(keep = false) }) { Text("Delete") } },
+            // Delete is the usual answer, so it's the filled button; dismissing keeps the photos.
+            confirmButton = {
+                Button(
+                    onClick = { vm.answerKeepPrompt(keep = false) },
+                    colors = ButtonDefaults.buttonColors(containerColor = Palette.Accent, contentColor = Palette.Ground),
+                ) { Text("Delete", fontWeight = FontWeight.SemiBold) }
+            },
+            dismissButton = { TextButton(onClick = { vm.answerKeepPrompt(keep = true) }) { Text("Keep") } },
         )
     }
 }

@@ -13,8 +13,8 @@ android {
         applicationId = "io.github.yahyatamur.photodrop"
         minSdk = 29
         targetSdk = 36
-        versionCode = 3
-        versionName = "0.1.2"
+        versionCode = 4
+        versionName = "0.1.3"
     }
 
     // Release signing key: kept outside the repo. Path overridable with -PphotoDropSigning=FILE.
